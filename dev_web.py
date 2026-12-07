@@ -13,6 +13,7 @@ from hmac import compare_digest
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 import http.client
+import importlib
 from ipaddress import IPv4Address
 import json
 import os
@@ -28,6 +29,7 @@ import threading
 import time
 from wsgiref.simple_server import WSGIServer, make_server
 
+from cockpit_briefs import Briefs, brief_route, git_spec_resolver
 from dev_backend import read_object, read_sse, response, sse
 from dev_chat import MAX_HISTORY
 
@@ -38,6 +40,7 @@ STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/briefs.js": ("briefs.js", "text/javascript; charset=utf-8"),
 }
 CONVERSATION = re.compile(r"/api/conversations/([A-Za-z0-9_-]{1,64})")
 MESSAGES = re.compile(r"/api/conversations/([A-Za-z0-9_-]{1,64})/messages")
@@ -281,7 +284,7 @@ def _stream(events):
             return
 
 
-def web_app(store, relay, verify_session, login, *, logout=None, origin=None):
+def web_app(store, relay, verify_session, login, *, logout=None, origin=None, briefs=None):
     def cookie(value, *, clear=False):
         suffix = "; Secure" if origin and origin.startswith("https:") else ""
         age = 0 if clear else SESSION_TTL
@@ -328,6 +331,10 @@ def web_app(store, relay, verify_session, login, *, logout=None, origin=None):
         if path == "/api/conversations" and method == "POST":
             return reply(start_response, HTTPStatus.CREATED,
                          {"id": store.create_conversation(principal)})
+        if briefs is not None:
+            handled = brief_route(briefs, principal, method, path, environ)
+            if handled is not None:
+                return reply(start_response, *handled)
 
         match = MESSAGES.fullmatch(path)
         if method == "POST" and match and store.owns(principal, match[1]):
@@ -360,6 +367,22 @@ def web_app(store, relay, verify_session, login, *, logout=None, origin=None):
     return application
 
 
+def load_adapter(spec):
+    """Import the ATQ adapter named `module:callable`.
+
+    It has the `dev_backend.admission_app` contract and must honour
+    `task["idempotency_key"]` (see `cockpit_briefs.Briefs`). The browser server
+    calls it only from the authenticated, explicit admission route.
+    """
+    module_name, _, attribute = spec.partition(":")
+    if not module_name or not attribute:
+        raise SystemExit("--atq-adapter must be MODULE:CALLABLE")
+    adapter = getattr(importlib.import_module(module_name), attribute, None)
+    if not callable(adapter):
+        raise SystemExit(f"--atq-adapter {spec} is not callable")
+    return adapter
+
+
 class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
     daemon_threads = True
 
@@ -372,7 +395,11 @@ def main():
     parser.add_argument("--tls-key", type=Path)
     parser.add_argument("--hash-password", action="store_true", help="Print an owner password verifier")
     parser.add_argument("--chat-port", type=int, default=8643)
-    parser.add_argument("--db", type=Path, default=Path.home() / ".ralf-dev" / "chat.sqlite3")
+    parser.add_argument("--db", type=Path)
+    parser.add_argument("--spec-repo", type=Path, default=Path(__file__).resolve().parent,
+                        help="local git clone that pinned spec references resolve against")
+    parser.add_argument("--atq-adapter", metavar="MODULE:CALLABLE",
+                        help="existing idempotent ATQ adapter (admission disabled by default)")
     args = parser.parse_args()
     if args.hash_password:
         print(encode_password(getpass("Owner password: ")))
@@ -398,10 +425,17 @@ def main():
         raise SystemExit("Set RALF_DEV_CHAT_KEY to the development chat worker key")
     sessions = PasswordSessions(os.environ.get("RALF_DEV_WEB_PASSWORD", ""),
                                 username=owner, verifier=verifier)
+    if args.db is None:
+        args.db = Path.home() / ".ralf-dev" / "chat.sqlite3"
     args.db.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    admit_task = load_adapter(args.atq_adapter) if args.atq_adapter else None
+    if admit_task is None:
+        print("ATQ admission disabled; pass --atq-adapter to enable it", file=sys.stderr)
     store = Store(args.db)
+    briefs = Briefs(args.db, admit_task=admit_task,
+                    resolve_spec=git_spec_resolver(args.spec_repo))
     app = web_app(store, Relay(store, hermes_upstream(args.chat_port, chat_key)),
-                  sessions.verify, sessions.login, logout=sessions.logout, origin=origin)
+                  sessions.verify, sessions.login, logout=sessions.logout, origin=origin, briefs=briefs)
     with make_server(str(address), args.port, app, server_class=ThreadingWSGIServer) as server:
         if tls:
             server.socket = tls.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
