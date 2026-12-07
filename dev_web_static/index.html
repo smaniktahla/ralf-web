@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Author: Claude -->
+<!-- Author: Claude. Last revised by: Codex. -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -10,7 +10,10 @@
 <body>
   <header><h1>Ralf</h1><span>private development chat</span></header>
   <form id="login" hidden>
-    <label>Development password
+    <label>Username
+      <input id="username" autocomplete="username">
+    </label>
+    <label>Password
       <input type="password" id="password" autocomplete="current-password" required>
     </label>
     <button>Sign in</button>
@@ -18,6 +21,7 @@
   </form>
   <main id="chat" hidden>
     <nav>
+      <button id="logout" type="button">Sign out</button>
       <button id="new" type="button">New conversation</button>
       <ul id="conversations"></ul>
     </nav>

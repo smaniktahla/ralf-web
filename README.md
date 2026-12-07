@@ -36,6 +36,29 @@ The chat worker key never goes to the browser. Use non-example development
 credentials for actual conversations. The browser backend persists conversation
 history and sends a bounded recent context to Hermes.
 
+## Private LAN access
+
+The browser service can bind a specific private IPv4 address. Use a certificate
+for that address that your browser trusts and keep its private key outside this
+checkout. The Hermes chat worker continues to bind loopback on port 8643.
+
+Generate a password verifier with `python3 -B dev_web.py --hash-password`.
+Put the verifier in `RALF_WEB_PASSWORD_HASH` and the named owner in
+`RALF_WEB_OWNER` in the browser service's environment. Keep the worker bearer
+in `RALF_DEV_CHAT_KEY` as before. Do not put the owner password or bearer in
+the repository. Then start the browser service on the private interface:
+
+```sh
+python3 -B dev_web.py --host 10.10.10.226 --port 8664 \
+  --tls-cert /path/to/lan-cert.pem --tls-key /path/to/lan-key.pem
+```
+
+Open **https://10.10.10.226:8664/** and sign in with the configured username
+and password. The LAN listener requires HTTPS and its own owner verifier.
+Loopback development still supports the existing development password.
+Sessions expire after eight hours or on server restart; signing out revokes
+the session immediately. Conversation history stays in the same SQLite file.
+
 For direct development diagnostics against the chat worker:
 
 ```sh
