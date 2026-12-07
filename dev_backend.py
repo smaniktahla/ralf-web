@@ -4,18 +4,39 @@ import json
 from http import HTTPStatus
 
 
-def response(start_response, status, body):
+def response(start_response, status, body, headers=()):
     payload = json.dumps(body).encode()
     start_response(
         f"{status.value} {status.phrase}",
-        [("Content-Type", "application/json"), ("Content-Length", str(len(payload)))],
+        [("Content-Type", "application/json"), ("Content-Length", str(len(payload))),
+         *headers],
     )
     return [payload]
 
 
-def read_object(environ):
+def sse(event, data):
+    """Encode one server-sent event with a single JSON data line."""
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n".encode()
+
+
+def read_sse(lines):
+    """Yield (event, JSON data) pairs from an iterable of SSE byte lines."""
+    event, data = "message", []
+    for raw in lines:
+        line = raw.decode().rstrip("\r\n")
+        if not line:
+            if data:
+                yield event, json.loads("\n".join(data))
+            event, data = "message", []
+        elif line.startswith("event:"):
+            event = line[6:].strip()
+        elif line.startswith("data:"):
+            data.append(line[5:].removeprefix(" "))
+
+
+def read_object(environ, limit=65536):
     size = int(environ.get("CONTENT_LENGTH") or 0)
-    if not 0 < size <= 65536:
+    if not 0 < size <= limit:
         raise ValueError("Invalid request size")
     body = json.loads(environ["wsgi.input"].read(size))
     if not isinstance(body, dict):
