@@ -1,15 +1,19 @@
 """Private development browser chat for the Ralf identity. Author: Claude.
+Last revised by: Codex.
 
-The browser talks only to this loopback server. It authenticates the developer,
-persists conversations in SQLite, deduplicates submissions by browser message
-ID and relays the dev_chat worker's stream. The worker bearer stays here.
+The browser server authenticates the owner, persists conversations in SQLite,
+deduplicates submissions by browser message ID and relays the loopback dev_chat
+worker's stream. The worker bearer stays here.
 """
 
 import argparse
+from getpass import getpass
+from hashlib import scrypt
 from hmac import compare_digest
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 import http.client
+from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path
@@ -18,6 +22,7 @@ import re
 import secrets
 from socketserver import ThreadingMixIn
 import sqlite3
+import ssl
 import sys
 import threading
 import time
@@ -38,6 +43,7 @@ CONVERSATION = re.compile(r"/api/conversations/([A-Za-z0-9_-]{1,64})")
 MESSAGES = re.compile(r"/api/conversations/([A-Za-z0-9_-]{1,64})/messages")
 MESSAGE_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
 COOKIE = "ralf_dev_session"
+SESSION_TTL = 8 * 60 * 60
 MODEL_HISTORY_BYTES = 32 * 1024
 HEADERS = [
     ("Cache-Control", "no-store"),
@@ -127,31 +133,76 @@ class Store:
                    (reply, status, principal, message_id))
 
 
+def password_digest(password, salt):
+    return scrypt(password.encode(), salt=salt, n=32768, r=8, p=1, maxmem=64 * 1024 * 1024)
+
+
+def encode_password(password):
+    if not 16 <= len(password) <= 1024:
+        raise ValueError("Use an owner password between 16 and 1024 characters")
+    salt = secrets.token_bytes(16)
+    return salt.hex() + ":" + password_digest(password, salt).hex()
+
+
 class PasswordSessions:
-    """Single-developer login. Tokens live in memory; a restart requires sign-in."""
+    """Single-owner sessions. A restart invalidates sessions but preserves chat history."""
 
-    def __init__(self, password, principal="developer"):
-        if not password or not password.strip():
-            raise ValueError("Set RALF_DEV_WEB_PASSWORD to a development-only password")
-        self._password = password.encode()
+    def __init__(self, password="", principal="developer", *, username="", verifier=""):
+        if not verifier and not password.strip():
+            raise ValueError("Set an owner password verifier or a loopback-only development password")
+        if bool(username) != bool(verifier):
+            raise ValueError("Set both RALF_WEB_OWNER and RALF_WEB_PASSWORD_HASH")
         self._principal = principal
-        self._tokens = set()
+        self._username = username.encode()
+        self._password = password.encode()
+        self._verifier = None
+        if verifier:
+            salt, digest = (bytes.fromhex(value) for value in verifier.split(":", 1))
+            if len(salt) != 16 or len(digest) != 64:
+                raise ValueError("Invalid RALF_WEB_PASSWORD_HASH")
+            self._verifier = salt, digest
+        self._tokens = {}
+        self._lock = threading.Lock()
 
-    def login(self, candidate):
-        if not isinstance(candidate, str) or not compare_digest(candidate.encode(), self._password):
+    def login(self, candidate, username=""):
+        if not isinstance(candidate, str) or not isinstance(username, str) or len(candidate) > 1024:
+            return None
+        if self._verifier:
+            salt, digest = self._verifier
+            valid = compare_digest(password_digest(candidate, salt), digest)
+            valid = compare_digest(username.encode(), self._username) and valid
+        else:
+            valid = compare_digest(candidate.encode(), self._password)
+        if not valid:
             return None
         token = secrets.token_urlsafe(32)
-        self._tokens.add(token)
+        now = time.monotonic()
+        with self._lock:
+            self._tokens = {key: expiry for key, expiry in self._tokens.items() if expiry > now}
+            self._tokens[token] = now + SESSION_TTL
         return token
 
-    def verify(self, environ):
+    @staticmethod
+    def cookie_token(environ):
         cookie = SimpleCookie()
         try:
             cookie.load(environ.get("HTTP_COOKIE", ""))
         except CookieError:
             return None
         morsel = cookie.get(COOKIE)
-        return self._principal if morsel is not None and morsel.value in self._tokens else None
+        return morsel.value if morsel is not None else None
+
+    def verify(self, environ):
+        token = self.cookie_token(environ)
+        with self._lock:
+            if self._tokens.get(token, 0) > time.monotonic():
+                return self._principal
+            self._tokens.pop(token, None)
+        return None
+
+    def logout(self, environ):
+        with self._lock:
+            self._tokens.pop(self.cookie_token(environ), None)
 
 
 def hermes_upstream(port, chat_key, *, timeout=600):
@@ -230,7 +281,12 @@ def _stream(events):
             return
 
 
-def web_app(store, relay, verify_session, login):
+def web_app(store, relay, verify_session, login, *, logout=None, origin=None):
+    def cookie(value, *, clear=False):
+        suffix = "; Secure" if origin and origin.startswith("https:") else ""
+        age = 0 if clear else SESSION_TTL
+        return ("Set-Cookie", f"{COOKIE}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={age}{suffix}")
+
     def reply(start_response, status, body=None, headers=()):
         return response(start_response, status, body or {}, [*HEADERS, *headers])
 
@@ -244,22 +300,28 @@ def web_app(store, relay, verify_session, login):
             return [payload]
         if not path.startswith("/api/"):
             return reply(start_response, HTTPStatus.NOT_FOUND)
-        # A cross-origin page cannot send a JSON POST without a CORS preflight we never grant.
-        if method == "POST" and not environ.get("CONTENT_TYPE", "").startswith("application/json"):
-            return reply(start_response, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+        if method == "POST":
+            request_origin = environ.get("HTTP_ORIGIN")
+            if request_origin and origin and request_origin != origin:
+                return reply(start_response, HTTPStatus.FORBIDDEN)
+            if environ.get("CONTENT_TYPE", "").split(";", 1)[0].lower() != "application/json":
+                return reply(start_response, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
         if (method, path) == ("POST", "/api/login"):
             try:
-                token = login(read_object(environ).get("password"))
+                credentials = read_object(environ)
+                token = login(credentials.get("password"), credentials.get("username", ""))
             except ValueError:
                 return reply(start_response, HTTPStatus.BAD_REQUEST)
             if token is None:
                 return reply(start_response, HTTPStatus.UNAUTHORIZED)
-            return reply(start_response, HTTPStatus.OK, {}, [
-                ("Set-Cookie", f"{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/")])
+            return reply(start_response, HTTPStatus.OK, {}, [cookie(token)])
 
         principal = verify_session(environ)
         if not isinstance(principal, str) or not principal.strip():
             return reply(start_response, HTTPStatus.UNAUTHORIZED)
+        if (method, path) == ("POST", "/api/logout") and logout:
+            logout(environ)
+            return reply(start_response, HTTPStatus.OK, {}, [cookie("", clear=True)])
         if path == "/api/conversations" and method == "GET":
             return reply(start_response, HTTPStatus.OK,
                          {"conversations": store.conversations(principal)})
@@ -304,20 +366,47 @@ class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
 
 def main():
     parser = argparse.ArgumentParser(description="Run the private development browser chat")
+    parser.add_argument("--host", default=HOST, help="Loopback or a specific private IPv4 interface")
     parser.add_argument("--port", type=int, default=8644)
+    parser.add_argument("--tls-cert", type=Path)
+    parser.add_argument("--tls-key", type=Path)
+    parser.add_argument("--hash-password", action="store_true", help="Print an owner password verifier")
     parser.add_argument("--chat-port", type=int, default=8643)
     parser.add_argument("--db", type=Path, default=Path.home() / ".ralf-dev" / "chat.sqlite3")
     args = parser.parse_args()
+    if args.hash_password:
+        print(encode_password(getpass("Owner password: ")))
+        return
+    address = IPv4Address(args.host)
+    if address.is_unspecified or address.is_multicast or not address.is_private:
+        parser.error("Bind a specific private IPv4 interface")
+    if bool(args.tls_cert) != bool(args.tls_key):
+        parser.error("Supply both --tls-cert and --tls-key")
+    tls = None
+    if args.tls_cert:
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(args.tls_cert, args.tls_key)
+    owner = os.environ.get("RALF_WEB_OWNER", "")
+    verifier = os.environ.get("RALF_WEB_PASSWORD_HASH", "")
+    if not address.is_loopback and not (tls and owner and verifier):
+        parser.error("LAN access requires HTTPS and a named owner with a password verifier")
+    scheme = "https" if tls else "http"
+    authority = str(address) if args.port == (443 if tls else 80) else f"{address}:{args.port}"
+    origin = f"{scheme}://{authority}"
     chat_key = os.environ.get("RALF_DEV_CHAT_KEY", "")
     if not chat_key or not chat_key.isascii() or not chat_key.strip():
         raise SystemExit("Set RALF_DEV_CHAT_KEY to the development chat worker key")
-    sessions = PasswordSessions(os.environ.get("RALF_DEV_WEB_PASSWORD", ""))
+    sessions = PasswordSessions(os.environ.get("RALF_DEV_WEB_PASSWORD", ""),
+                                username=owner, verifier=verifier)
     args.db.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     store = Store(args.db)
     app = web_app(store, Relay(store, hermes_upstream(args.chat_port, chat_key)),
-                  sessions.verify, sessions.login)
-    with make_server(HOST, args.port, app, server_class=ThreadingWSGIServer) as server:
-        print(f"Ralf development chat on http://{HOST}:{args.port}/", file=sys.stderr)
+                  sessions.verify, sessions.login, logout=sessions.logout, origin=origin)
+    with make_server(str(address), args.port, app, server_class=ThreadingWSGIServer) as server:
+        if tls:
+            server.socket = tls.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
+            server.base_environ["HTTPS"] = "on"
+        print(f"Ralf development chat on {origin}/", file=sys.stderr)
         server.serve_forever()
 
 

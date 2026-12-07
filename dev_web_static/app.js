@@ -1,4 +1,5 @@
 // Private development chat client. Author: Claude.
+// Last revised by: Codex.
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -194,7 +195,7 @@ $("login").addEventListener("submit", async (event) => {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ password: $("password").value }),
+    body: JSON.stringify({ username: $("username").value, password: $("password").value }),
   });
   $("password").value = "";
   if (!res.ok) {
@@ -203,6 +204,31 @@ $("login").addEventListener("submit", async (event) => {
   }
   $("login-error").textContent = "";
   await start();
+});
+
+$("logout").addEventListener("click", async () => {
+  try {
+    const res = await fetch("/api/logout", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (!res.ok && res.status !== 401) throw new Error(`HTTP ${res.status}`);
+  } catch (error) {
+    status(`Sign-out failed (${error.message}). Try again.`);
+    return;
+  }
+  clearTimeout(pollTimer);
+  openSeq++;
+  current = null;
+  shown = null;
+  $("log").replaceChildren();
+  $("conversations").replaceChildren();
+  $("message").value = "";
+  localStorage.removeItem(PENDING);
+  location.hash = "";
+  showLogin();
 });
 
 async function start() {

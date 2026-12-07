@@ -1,4 +1,5 @@
 """Offline tests for the C3 private browser chat. Author: Claude.
+Last revised by: Codex.
 
 All credentials are synthetic. Hermes is replaced by a fake turn function, but the
 browser backend -> worker hop runs over real loopback HTTP and SSE.
@@ -16,7 +17,7 @@ from wsgiref.simple_server import WSGIRequestHandler, make_server
 from dev_backend import read_sse
 from dev_chat import chat_app, run_worker
 from dev_web import (COOKIE, PasswordSessions, Relay, Store, ThreadingWSGIServer,
-                     hermes_upstream, web_app)
+                     encode_password, hermes_upstream, web_app)
 
 
 PASSWORD = "synthetic-password"
@@ -114,6 +115,34 @@ class BrowserChatTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("HttpOnly", headers["Set-Cookie"])
         self.assertIn("SameSite=Strict", headers["Set-Cookie"])
+
+    def test_named_owner_requires_username_and_enforces_https_session(self):
+        sessions = PasswordSessions(username="owner", verifier=encode_password(PASSWORD))
+        store = Store(self.db)
+        origin = "https://10.10.10.226:8664"
+        app = web_app(store, Relay(store, scripted(["x"], self.calls)),
+                      sessions.verify, sessions.login, logout=sessions.logout, origin=origin)
+        login = {"username": "owner", "password": PASSWORD}
+        self.assertEqual(call(app, "POST", "/api/login", login, HTTP_ORIGIN="https://other.test")[0], 403)
+        self.assertEqual(call(app, "POST", "/api/login", {"password": PASSWORD})[0], 401)
+        status, headers, _ = call(app, "POST", "/api/login", login, HTTP_ORIGIN=origin)
+        self.assertEqual(status, 200)
+        self.assertIn("; Secure", headers["Set-Cookie"])
+        token = headers["Set-Cookie"].split(";")[0].split("=", 1)[1]
+        self.assertEqual(call(app, "POST", "/api/conversations", {}, token,
+                              HTTP_ORIGIN="https://other.test")[0], 403)
+        self.assertEqual(call(app, "GET", "/api/conversations", cookie=token)[0], 200)
+        status, headers, _ = call(app, "POST", "/api/logout", {}, token, HTTP_ORIGIN=origin)
+        self.assertEqual(status, 200)
+        self.assertIn("Max-Age=0", headers["Set-Cookie"])
+        self.assertEqual(call(app, "GET", "/api/conversations", cookie=token)[0], 401)
+
+    def test_expired_session_cannot_open_history(self):
+        sessions = PasswordSessions(PASSWORD)
+        with patch("dev_web.time.monotonic", return_value=100):
+            token = sessions.login(PASSWORD)
+        with patch("dev_web.time.monotonic", return_value=100000):
+            self.assertIsNone(sessions.verify({"HTTP_COOKIE": f"{COOKIE}={token}"}))
 
     def test_non_json_posts_are_refused_before_auth(self):
         h = self.harness()
