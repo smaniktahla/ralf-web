@@ -31,7 +31,7 @@ from wsgiref.simple_server import WSGIServer, make_server
 
 from cockpit_briefs import Briefs, brief_route, git_spec_resolver
 from dev_backend import read_object, read_sse, response, sse
-from dev_chat import MAX_HISTORY
+from dev_chat import MAX_HISTORY, STREAM_KEEPALIVE_SECONDS
 
 
 HOST = "127.0.0.1"
@@ -276,7 +276,11 @@ class Relay:
 def _stream(events):
     yield b": open\n\n"
     while True:
-        kind, value = events.get()
+        try:
+            kind, value = events.get(timeout=STREAM_KEEPALIVE_SECONDS)
+        except queue.Empty:
+            yield b": keepalive\n\n"
+            continue
         if kind == "delta":
             yield sse("delta", {"text": value})
         else:
