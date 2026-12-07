@@ -7,6 +7,7 @@ const PENDING = "ralf-dev-pending";
 let current = null;
 let busy = false;
 let waitingForReply = false;
+let submitting = false;
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
@@ -180,16 +181,28 @@ async function newConversation() {
 
 $("new").addEventListener("click", () => newConversation());
 
+$("message").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.isComposing || event.shiftKey ||
+      event.ctrlKey || event.altKey || event.metaKey) return;
+  event.preventDefault();
+  if (!event.repeat) $("composer").requestSubmit();
+});
+
 $("composer").addEventListener("submit", async (event) => {
   event.preventDefault();
   const message = $("message").value;
-  if (busy || waitingForReply || !message.trim()) return;
-  const conversation = current || (await newConversation());
-  const pending = { conversation, message_id: crypto.randomUUID(), message };
-  // Saved before sending so a refresh can resubmit the same ID without a second model call.
-  localStorage.setItem(PENDING, JSON.stringify(pending));
-  $("message").value = "";
-  await submit(pending);
+  if (submitting || busy || waitingForReply || !message.trim()) return;
+  submitting = true;
+  try {
+    const conversation = current || (await newConversation());
+    const pending = { conversation, message_id: crypto.randomUUID(), message };
+    // Saved before sending so a refresh can resubmit the same ID without a second model call.
+    localStorage.setItem(PENDING, JSON.stringify(pending));
+    $("message").value = "";
+    await submit(pending);
+  } finally {
+    submitting = false;
+  }
 });
 
 $("login").addEventListener("submit", async (event) => {
