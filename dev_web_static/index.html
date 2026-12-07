@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- Author: Claude -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ralf · private development chat</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header><h1>Ralf</h1><span>private development chat</span></header>
+  <form id="login" hidden>
+    <label>Development password
+      <input type="password" id="password" autocomplete="current-password" required>
+    </label>
+    <button>Sign in</button>
+    <p id="login-error" role="alert"></p>
+  </form>
+  <main id="chat" hidden>
+    <nav>
+      <button id="new" type="button">New conversation</button>
+      <ul id="conversations"></ul>
+    </nav>
+    <section>
+      <ol id="log" aria-live="polite"></ol>
+      <form id="composer">
+        <textarea id="message" rows="3" required placeholder="Message Ralf"></textarea>
+        <button id="send">Send</button>
+      </form>
+      <p id="status" role="status"></p>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

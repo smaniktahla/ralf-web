@@ -12,14 +12,31 @@ at `127.0.0.1:8791`. Pass a development-only bearer key through
 `RALF_DEV_CHAT_KEY`. The example key below is a synthetic smoke-test value.
 
 ```sh
-RALF_DEV_CHAT_KEY=synthetic-dev-key ~/hermes-agent/.venv/bin/python -B dev_chat.py --model Qwen4-35B-A3B
+export RALF_DEV_CHAT_KEY=synthetic-dev-key
+~/hermes-agent/.venv/bin/python -B dev_chat.py \
+  --model Qwen4-35B-A3B --identity "$HOME/.hermes/profiles/ralf/SOUL.md"
 ```
 
 The launcher starts a dedicated worker at `127.0.0.1:8643` with a temporary
 Hermes profile, plugin discovery disabled, and an empty model toolset. It
-aborts if Hermes exposes any tools. The worker uses a small JSON chat endpoint
-over Hermes' agent runtime. Reuse the session ID to continue a conversation
-while the worker is running.
+aborts if Hermes exposes any tools. Keep the private identity file outside this
+repository.
+
+In a second terminal on AI2, start the browser server:
+
+```sh
+export RALF_DEV_CHAT_KEY=synthetic-dev-key
+export RALF_DEV_WEB_PASSWORD=synthetic-browser-password
+python3 -B dev_web.py
+```
+
+Open **http://127.0.0.1:8644/** on AI2. From your workstation, establish a private
+tunnel with `ssh -N -L 8644:127.0.0.1:8644 ai2` and open the same URL locally.
+The chat worker key never goes to the browser. Use non-example development
+credentials for actual conversations. The browser backend persists conversation
+history and sends a bounded recent context to Hermes.
+
+For direct development diagnostics against the chat worker:
 
 ```sh
 curl -fsS http://127.0.0.1:8643/api/sessions/smoke/chat \
@@ -41,7 +58,14 @@ authority to admit tasks.
 python3 -B -m unittest -v
 ```
 
-The tests use synthetic agents, sessions, and HTTP requests. For the separate
+The unit tests use synthetic agents, sessions, and HTTP requests. With both
+servers running, use the browser server's sign-in password in the same shell
+to exercise streaming, authentication, persisted history and message deduplication:
+
+```sh
+RALF_DEV_WEB_PASSWORD=synthetic-browser-password python3 -B smoke_dev_web.py
+```
+ For the separate
 loopback smoke test, run the launch and curl commands above on a development
 machine with Hermes and a local model installed. Repeat the curl command with
 the same session ID to check continuation. Check the worker's listening address

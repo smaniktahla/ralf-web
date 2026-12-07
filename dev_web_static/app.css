@@ -1,0 +1,28 @@
+/* Author: Claude. Mobile layout revised by Codex. */
+[hidden] { display: none !important; }
+body { font: 15px/1.45 system-ui, sans-serif; margin: 0; color: #1d1d1f; }
+header { padding: .6rem 1rem; border-bottom: 1px solid #ddd; display: flex; gap: .8rem; align-items: baseline; }
+header h1 { margin: 0; font-size: 1.2rem; }
+header span { color: #666; }
+#login { padding: 1rem; }
+main { display: grid; grid-template-columns: 15rem minmax(0, 1fr); height: calc(100vh - 3rem); }
+nav { border-right: 1px solid #ddd; padding: .8rem; overflow-y: auto; }
+nav ul { list-style: none; padding: 0; }
+nav li button { width: 100%; text-align: left; margin: .15rem 0; background: none; border: 0; padding: .3rem; cursor: pointer; }
+nav li button[aria-current="true"] { background: #eef; }
+section { display: flex; flex-direction: column; padding: .8rem; min-height: 0; min-width: 0; }
+#log { flex: 1; overflow-y: auto; list-style: none; padding: 0; margin: 0; }
+#log li { white-space: pre-wrap; overflow-wrap: anywhere; margin: .4rem 0; padding: .5rem .7rem; border-radius: .4rem; max-width: 48rem; }
+#log .user { background: #eef3ff; margin-left: auto; }
+#log .assistant { background: #f4f4f4; }
+#log .streaming::after { content: " ▍"; color: #888; }
+#log .note { display: block; font-size: .85em; color: #a33; margin-top: .3rem; }
+#composer { display: flex; gap: .5rem; }
+#composer textarea { flex: 1; min-width: 0; font: inherit; }
+#status { color: #666; min-height: 1.2em; margin: .3rem 0 0; }
+
+@media (max-width: 640px) {
+  main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  nav { border-right: 0; border-bottom: 1px solid #ddd; max-height: 7rem; }
+  nav ul { margin: .3rem 0 0; }
+}
