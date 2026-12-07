@@ -18,9 +18,9 @@ export RALF_DEV_CHAT_KEY=synthetic-dev-key
 ```
 
 The launcher starts a dedicated worker at `127.0.0.1:8643` with a temporary
-Hermes profile, plugin discovery disabled, and an empty model toolset. It
-aborts if Hermes exposes any tools. Keep the private identity file outside this
-repository.
+Hermes profile with plugin discovery disabled. The default development worker has
+an empty toolset and aborts if Hermes exposes tools. Keep the private identity
+file outside this repository.
 
 In a second terminal on AI2, start the browser server:
 
@@ -74,6 +74,27 @@ backend for `POST /atq/tasks`. The injected verifier must validate the backend
 session and return its principal ID. The injected ATQ adapter receives that ID
 and the task object only after successful authentication. The chat key has no
 authority to admit tasks.
+
+## Owner web orchestration
+
+On AI2, add the installed Ralf plugin directory to the **loopback chat
+worker** command and restart that worker. The HTTPS browser server keeps its
+owner login and existing private worker bearer.
+
+```sh
+~/hermes-agent/.venv/bin/python -B dev_chat.py \
+  --model Qwen4-35B-A3B --identity "$HOME/.hermes/profiles/ralf/SOUL.md" \
+  --orchestrator-plugin "$HOME/.hermes/profiles/ralf/plugins/ralf"
+```
+
+Normal chat can read the authorized ATQ queue and check GitHub merge state.
+For example, ask “Verify PR #6 in smaniktahla/ralf-web on GitHub.”
+Start a new message with `/work` to authorize orchestration for that turn,
+for example `/work Resume ATQ task 1234abcd and inspect the saved diff`.
+These turns use the installed Ralf lane for plans, queue admission and worker
+lifecycle. The lane continues to own worker isolation, task authorization,
+independent review, verification and PR publication. A previous message's
+`/work` prefix does not authorize a later turn.
 
 ## Cockpit briefs
 

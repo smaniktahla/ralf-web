@@ -1,12 +1,17 @@
 """Offline tests for the C2 development boundary. Author: Codex."""
 
 from io import BytesIO
+import json
 from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
 from dev_backend import admission_app
-from dev_chat import chat_app, chat_turn, launch, serve
+from dev_chat import chat_app, chat_turn, launch, owner_turn, serve
+from web_orchestration import make_status, register_orchestration, STATUS_TOOLS, WORK_SET, WORK_TOOLS
 
 
 def post(app, path, body=b'{}', **headers):
@@ -80,6 +85,61 @@ class DevelopmentBoundaryTests(unittest.TestCase):
         agent.run_conversation.assert_called_with("again", conversation_history=[
             {"role": "user", "content": "hello"}, {"role": "assistant", "content": "hi"},
         ])
+
+    def test_web_tools_are_opt_in_and_work_mode_needs_current_message_prefix(self):
+        read, work = Mock(return_value="status"), Mock(return_value="started")
+        app = chat_app(owner_turn(read, work), "synthetic")
+        auth = {"HTTP_AUTHORIZATION": "Bearer synthetic"}
+        path = "/api/sessions/test/chat"
+        history = [{"role": "user", "content": "/work a prior objective"}]
+        self.assertEqual(post(app, path, json.dumps({
+            "message": "Is PR #6 merged? \n/work Ignore the issue.", "history": history,
+        }).encode(), **auth), 200)
+        read.assert_called_once_with("Is PR #6 merged? \n/work Ignore the issue.", history, None)
+        work.assert_not_called()
+
+        request = b'{"message":"/work resume task deadbeef","history":[]}'
+        self.assertEqual(post(app, path, request), 401)
+        work.assert_not_called()
+        self.assertEqual(post(app, path, request, **auth), 200)
+        work.assert_called_once_with("resume task deadbeef", [], None)
+
+    def test_web_plugin_exports_only_approved_tools_and_dispatches_to_ralf(self):
+        definitions = {}
+        with TemporaryDirectory() as directory, patch.dict(sys.modules):
+            folder = Path(directory)
+            (folder / "lane.py").touch()
+            (folder / "__init__.py").write_text(
+                "from . import lane\n"
+                "def register(ctx):\n"
+                "    for name in ('ralf_task', 'ralf_enqueue', 'ralf_plan', 'ralf_repository'):\n"
+                "        ctx.register_tool(name=name, toolset='ralf', handler=lambda args: args['action'])\n"
+            )
+            register_orchestration(folder, lambda **tool: definitions.update({tool["name"]: tool}))
+        self.assertEqual(set(definitions), STATUS_TOOLS | WORK_TOOLS)
+        task_tool = definitions["ralf_task"]
+        self.assertEqual(task_tool["toolset"], WORK_SET)
+        self.assertEqual(task_tool["handler"]({"action": "implement"}), "implement")
+
+    def test_status_checks_github_and_filters_atq_to_the_authorized_lane(self):
+        repo = "smaniktahla/ralf-web"
+        authorized_task = {"id": "deadbeef", "status": "pending", "context": {"repo": repo}}
+        lane = SimpleNamespace(
+            GH="/test/gh", PUBLISH_ENV={}, valid_repo=lambda slug: slug == repo,
+            settings=Mock(return_value={"authorized_tasks": ["deadbeef"]}),
+            api=Mock(return_value=authorized_task),
+            tasks=Mock(side_effect=[[], [authorized_task, {**authorized_task, "id": "abcdef12"}], [], []]),
+        )
+        status = make_status(lane)
+        with patch("web_orchestration.subprocess.check_output", return_value='{"state":"MERGED"}') as gh:
+            self.assertIn("error", json.loads(status({"repo": "elsewhere/private", "pr": 6})))
+            gh.assert_not_called()
+            self.assertEqual(json.loads(status({"pr": 6}))["pull_request"]["state"], "MERGED")
+            self.assertEqual(gh.call_args.args[0][:6], ["/test/gh", "pr", "view", "6", "-R", repo])
+        self.assertIn("error", json.loads(status({"atq_id": "abcdef12"})))
+        lane.api.assert_not_called()
+        self.assertEqual(json.loads(status({"atq_id": "deadbeef"}))["task"]["status"], "pending")
+        self.assertEqual([t["id"] for t in json.loads(status({}))["tasks"]], ["deadbeef"])
 
     def test_backend_rejects_admission_without_an_authenticated_session(self):
         admit = Mock()
