@@ -22,7 +22,10 @@ async function api(path, options = {}) {
 }
 
 function showLogin() {
+  resetBriefs();
   $("chat").hidden = true;
+  $("briefs").hidden = true;
+  $("views").hidden = true;
   $("login").hidden = false;
 }
 
@@ -206,7 +209,8 @@ $("login").addEventListener("submit", async (event) => {
   await start();
 });
 
-$("logout").addEventListener("click", async () => {
+$("logout").addEventListener("click", () => briefAction(async () => {
+  if (!confirmBriefNavigation()) return;
   try {
     const res = await fetch("/api/logout", {
       method: "POST",
@@ -229,7 +233,7 @@ $("logout").addEventListener("click", async () => {
   localStorage.removeItem(PENDING);
   location.hash = "";
   showLogin();
-});
+}));
 
 async function start() {
   try {
@@ -238,6 +242,7 @@ async function start() {
     return;
   }
   $("login").hidden = true;
+  $("views").hidden = false;
   $("chat").hidden = false;
   const pending = JSON.parse(localStorage.getItem(PENDING) || "null");
   const id = pending?.conversation || location.hash.slice(1);
@@ -245,4 +250,4 @@ async function start() {
   if (pending) await submit(pending);
 }
 
-start();
+window.addEventListener("DOMContentLoaded", start);

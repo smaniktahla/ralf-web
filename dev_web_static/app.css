@@ -20,6 +20,13 @@ section { display: flex; flex-direction: column; padding: .8rem; min-height: 0; 
 #composer { display: flex; gap: .5rem; }
 #composer textarea { flex: 1; min-width: 0; font: inherit; }
 #status { color: #666; min-height: 1.2em; margin: .3rem 0 0; }
+#views { margin-left: auto; display: flex; gap: .4rem; }
+#brief-new { display: flex; flex-direction: column; gap: .4rem; }
+#brief-new textarea, #brief-new input, #brief-content { font: inherit; width: 100%; box-sizing: border-box; }
+#brief-content { font-family: ui-monospace, monospace; }
+#brief-meta, #brief-history { color: #666; font-size: .9em; }
+.brief-actions { display: flex; gap: .5rem; margin: .4rem 0; }
+#brief-result[data-kind="error"] { color: #a33; }
 
 @media (max-width: 640px) {
   main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }

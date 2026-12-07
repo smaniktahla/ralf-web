@@ -5,19 +5,22 @@ All credentials are synthetic. Hermes is replaced by a fake turn function, but t
 browser backend -> worker hop runs over real loopback HTTP and SSE.
 """
 
-from io import BytesIO
+from contextlib import redirect_stderr
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import threading
 import unittest
 from unittest.mock import Mock, patch
 from wsgiref.simple_server import WSGIRequestHandler, make_server
 
+from cockpit_briefs import Briefs, DEDUP_WINDOW_SECONDS
 from dev_backend import read_sse
 from dev_chat import chat_app, run_worker
 from dev_web import (COOKIE, PasswordSessions, Relay, Store, ThreadingWSGIServer,
-                     encode_password, hermes_upstream, web_app)
+                     encode_password, hermes_upstream, main, web_app)
 
 
 PASSWORD = "synthetic-password"
@@ -59,11 +62,11 @@ def scripted(chunks, calls, fail_after=None):
 
 
 class Harness:
-    def __init__(self, db, upstream):
+    def __init__(self, db, upstream, *, briefs=None):
         self.store = Store(db)
         self.sessions = PasswordSessions(PASSWORD)
         self.app = web_app(self.store, Relay(self.store, upstream),
-                           self.sessions.verify, self.sessions.login)
+                           self.sessions.verify, self.sessions.login, briefs=briefs)
 
     def login(self):
         status, headers, _ = call(self.app, "POST", "/api/login", {"password": PASSWORD})
@@ -383,7 +386,214 @@ class WorkerContractTests(unittest.TestCase):
                 run_worker("local-model", 0)
 
 
+class CockpitBriefTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db = Path(tmp.name, "cockpit.sqlite3")
+        self.now = 1_000_000
+        self.adapter = Mock(side_effect=["task-1", "task-2"])
+        self.commit = "a" * 40
+        self.resolve = Mock(return_value="# Café  \r\nNext\r\n")
+        briefs = Briefs(self.db, admit_task=self.adapter, resolve_spec=self.resolve,
+                        clock=lambda: self.now)
+        self.addCleanup(briefs._db.close)
+        harness = Harness(self.db, Mock(), briefs=briefs)
+        self.addCleanup(harness.store._db.close)
+        self.app = harness.app
+        self.cookie = harness.login()
+
+    def post(self, path, body, expected, *, authenticated=True):
+        status, _, raw = call(self.app, "POST", path, body,
+                              self.cookie if authenticated else None)
+        self.assertEqual(status, expected, raw)
+        return json.loads(raw)
+
+    def create(self, content="Original"):
+        return self.post("/api/briefs", {"source": "paste", "content": content}, 201)
+
+    def admit(self, brief, expected, **kwargs):
+        return self.post(f"/api/briefs/{brief['id']}/admissions",
+                         {"version": brief["version"]}, expected, **kwargs)
+
+    def test_authenticated_intake_explicit_saves_and_admission(self):
+        self.post("/api/briefs", {"source": "paste", "content": "draft"}, 401,
+                  authenticated=False)
+        ref = f"docs/spec.md@{self.commit}"
+        brief = self.post("/api/briefs", {"source": "spec", "spec_ref": ref}, 201)
+        self.resolve.assert_called_once_with("docs/spec.md", self.commit)
+        self.assertEqual(brief["spec_ref"], ref)
+        self.assertEqual(brief["spec_version"], self.commit)
+        self.assertEqual(brief["content"], "# Café  \nNext\n")
+        self.assertEqual((brief["author"], brief["created"]), ("developer", self.now))
+        self.admit(brief, 401, authenticated=False)
+        path = f"/api/briefs/{brief['id']}/versions"
+        saved = self.post(path, {"base_version": 1, "content": "Edited"}, 200)
+        self.assertEqual(saved["version"], 2)
+        self.assertEqual([item["version"] for item in saved["history"]], [2, 1])
+        self.post(path, {"base_version": 1, "content": "Stale"}, 409)
+        self.admit(brief, 409)
+        self.adapter.assert_not_called()
+        self.assertEqual(self.admit(saved, 201),
+                         {"task_id": "task-1", "duplicate": False,
+                          "brief_id": saved["id"], "brief_version": 2})
+        principal, task = self.adapter.call_args.args
+        self.assertEqual((principal, task["brief"]), ("developer", "Edited\n"))
+        self.assertEqual(task["provenance"]["brief_version"], 2)
+        self.assertEqual(task["provenance"]["spec_ref"], ref)
+
+    def test_normalized_dedup_expires_at_window_boundary(self):
+        brief = self.create("\ufeff\r\nCafe\u0301\r\n")
+        other = self.create("Café")
+        self.assertEqual(brief["content"], other["content"])
+        self.assertEqual(self.admit(brief, 201)["task_id"], "task-1")
+        self.now += DEDUP_WINDOW_SECONDS - 1
+        self.assertEqual(self.admit(other, 200),
+                         {"task_id": "task-1", "duplicate": True,
+                          "brief_id": brief["id"], "brief_version": 1})
+        self.assertEqual(self.adapter.call_count, 1)
+        self.now += 1
+        self.assertEqual(self.admit(other, 201)["task_id"], "task-2")
+        first, second = (entry.args[1] for entry in self.adapter.call_args_list)
+        self.assertEqual(first["dedup_key"], second["dedup_key"])
+        self.assertNotEqual(first["idempotency_key"], second["idempotency_key"])
+
+    def test_failed_admission_replays_original_payload_after_edits(self):
+        self.adapter.side_effect = [TimeoutError(), "", "task-1"]
+        brief = self.create()
+        other = self.create()
+        self.assertEqual(self.admit(brief, 502)["error"], "atq_admission_failed")
+        path = f"/api/briefs/{brief['id']}/versions"
+        self.post(path, {"base_version": 1, "content": "Edited"}, 200)
+        reverted = self.post(path, {"base_version": 2, "content": "Original"}, 200)
+        self.admit(brief, 409)
+        self.assertEqual(self.admit(other, 502)["detail"], "ATQ returned no task ID")
+        self.assertEqual(self.admit(reverted, 201),
+                         {"task_id": "task-1", "duplicate": False,
+                          "brief_id": brief["id"], "brief_version": 1})
+        calls = self.adapter.call_args_list
+        self.assertEqual(calls, [calls[0]] * 3)
+        self.assertEqual(self.admit(other, 200)["task_id"], "task-1")
+
+    def test_launch_wires_configured_adapter_and_reports_unconfigured_admission(self):
+        for configured in (False, True):
+            with self.subTest(configured=configured):
+                args = ["dev_web.py", "--db", str(self.db)]
+                if configured:
+                    args += ["--atq-adapter", f"{__name__}:launch_adapter"]
+                stderr = StringIO()
+                env = {"RALF_DEV_CHAT_KEY": CHAT_KEY, "RALF_DEV_WEB_PASSWORD": PASSWORD}
+                with (patch.dict("os.environ", env, clear=True), patch("sys.argv", args),
+                      patch(f"{__name__}.launch_adapter", self.adapter, create=True),
+                      patch("dev_web.make_server") as server, redirect_stderr(stderr)):
+                    main()
+                self.app = server.call_args.args[2]
+                status, headers, _ = call(self.app, "POST", "/api/login", {"password": PASSWORD})
+                self.assertEqual(status, 200)
+                self.cookie = headers["Set-Cookie"].split(";")[0].split("=", 1)[1]
+                brief = self.create()
+                if configured:
+                    self.assertEqual(self.admit(brief, 201)["task_id"], "task-1")
+                else:
+                    self.assertIn("ATQ admission disabled", stderr.getvalue())
+                    self.assertEqual(self.admit(brief, 503)["error"], "atq_unavailable")
+                    self.adapter.assert_not_called()
+
+
 class BrowserClientTests(unittest.TestCase):
+    def test_brief_navigation_preserves_edits_and_waits_for_save_or_admit(self):
+        result = subprocess.run(["node", "-"], cwd=Path(__file__).resolve().parent, check=True,
+                                stdout=subprocess.PIPE, timeout=10, input=r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const elements = new Map();
+const $ = id => {
+  if (!elements.has(id)) elements.set(id, {
+    dataset: {},
+    addEventListener(type, handler) { this[type] = handler; },
+    append() {},
+    reset() {},
+    replaceChildren() {},
+  });
+  return elements.get(id);
+};
+const data = {
+  id: "first", content: "Saved", version: 1, history: [], admissions: [],
+};
+const response = body => ({ ok: true, status: 201, json: async () => body });
+const requests = [];
+let release;
+let allowDiscard = false;
+let beforeUnload;
+const context = vm.createContext({
+  AbortController,
+  window: { addEventListener: (_, handler) => { beforeUnload = handler; } },
+  $, document: { querySelectorAll: () => [] },
+  confirm: () => allowDiscard,
+  api: async path => {
+    requests.push(path);
+    if (path.endsWith("/versions") || path.endsWith("/admissions")) {
+      return new Promise(resolve => { release = resolve; });
+    }
+    return response(path === "/api/briefs" ? { briefs: [] } : data);
+  },
+});
+vm.runInContext(fs.readFileSync("dev_web_static/briefs.js", "utf8"), context);
+const run = expression => vm.runInContext(expression, context);
+
+(async () => {
+  context.first = data;
+  run("renderBrief(first)");
+  $("brief-content").value = "Unsaved";
+  let prevented = false;
+  const unload = { preventDefault() { prevented = true; } };
+  beforeUnload(unload);
+  assert.equal(prevented, true);
+  assert.equal(unload.returnValue, "");
+  await run("openBrief('second')");
+  assert.equal($("brief-content").value, "Unsaved");
+  assert.deepEqual(requests, []);
+
+  allowDiscard = true;
+  const save = $("brief-save").click();
+  await run("openBrief('second')");
+  assert.deepEqual(requests, ["/api/briefs/first/versions"]);
+  assert.equal($("brief-content").readOnly, true);
+  assert.equal($("brief-busy").textContent, "Busy…");
+  Object.assign(data, { content: "Unsaved", version: 2 });
+  release(response(data));
+  await save;
+  assert.equal(run("brief.version"), 2);
+
+  const admit = $("brief-admit").click();
+  await run("openBrief('second')");
+  assert.equal(requests.at(-1), "/api/briefs/first/admissions");
+  release(response({ task_id: "task-1", brief_id: "first", brief_version: 2 }));
+  await admit;
+  assert.equal($("brief-result").textContent, "Admitted to ATQ as task task-1.");
+  assert.equal(requests.includes("/api/briefs/second"), false);
+  assert.equal($("brief-busy").textContent, "");
+  prevented = false;
+  beforeUnload(unload);
+  assert.equal(prevented, false);
+
+  $("brief-content").value = "Old session edit";
+  const oldSave = $("brief-save").click();
+  run("resetBriefs()");
+  release(response(data));
+  await oldSave;
+  assert.equal(run("brief"), null);
+  assert.equal($("brief-content").value, "");
+  assert.equal($("brief-result").textContent, "");
+  console.log("brief navigation checks completed");
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
+""", text=True)
+        self.assertEqual(result.stdout.strip(), "brief navigation checks completed")
+
     def test_client_guards_against_stale_transcript_renders(self):
         source = (Path(__file__).resolve().parent / "dev_web_static" / "app.js").read_text()
         self.assertIn("const seq = ++openSeq;", source)

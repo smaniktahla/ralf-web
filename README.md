@@ -75,13 +75,47 @@ session and return its principal ID. The injected ATQ adapter receives that ID
 and the task object only after successful authentication. The chat key has no
 authority to admit tasks.
 
+## Cockpit briefs
+
+Open **Briefs** after signing in. Paste Markdown or enter a pinned spec as
+`relative/path@<40-hex commit SHA>`. The browser server reads specs from its
+local checkout by default. Use `--spec-repo /path/to/local/clone` to select
+another local clone. Creation and explicit saves record provenance and version
+history. **Admit to ATQ** submits the saved version in a separate request.
+
+For admission-enabled development, add the existing ATQ adapter to either
+browser server launch command, using its importable module and callable:
+
+```sh
+python3 -B dev_web.py --atq-adapter MODULE:CALLABLE
+```
+
+Without the flag, startup reports that ATQ admission is disabled and admission
+requests return HTTP 503 with `atq_unavailable`. The adapter receives
+`(principal, task)` and returns a nonempty task ID. It must atomically create
+at most one task per `task["idempotency_key"]` and return the same ID on every
+replay, including concurrent calls and retries after a lost response or
+restart. If a current saved version has the same normalized text as a pending
+request, admission replays the original payload and key. Successful responses
+include the source `brief_id` and `brief_version` for the returned task.
+
+For each principal, successful admissions of identical normalized text return
+the same task ID for 24 hours from admission. At expiry a new admission uses
+a fresh request key. The content dedup key is the hex SHA-256 of the UTF-8
+prefix `ralf-brief-admission-v1\n` followed by the principal ID and normalized
+text, each encoded as UTF-8 and preceded by its byte length as an unsigned
+8-byte big-endian integer. Normalization uses NFC, removes an initial BOM,
+converts line endings to LF, and trims surrounding empty lines before adding
+one final LF. Markdown spacing is preserved.
+
 ## Verification
 
 ```sh
 python3 -B -m unittest -v
 ```
 
-The unit tests use synthetic agents, sessions, and HTTP requests. With both
+The unit tests use synthetic agents, sessions, and HTTP requests. Node.js is
+required for the browser script test. With both
 servers running, use the browser server's sign-in password in the same shell
 to exercise streaming, authentication, persisted history and message deduplication:
 

@@ -8,7 +8,14 @@
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-  <header><h1>Ralf</h1><span>private development chat</span></header>
+  <header><h1>Ralf</h1><span>private development chat</span>
+    <div id="views" hidden>
+      <button type="button" id="show-chat">Chat</button>
+      <button type="button" id="show-briefs">Briefs</button>
+      <button id="logout" type="button">Sign out</button>
+      <span id="brief-busy" role="status"></span>
+    </div>
+  </header>
   <form id="login" hidden>
     <label>Username
       <input id="username" autocomplete="username">
@@ -21,7 +28,6 @@
   </form>
   <main id="chat" hidden>
     <nav>
-      <button id="logout" type="button">Sign out</button>
       <button id="new" type="button">New conversation</button>
       <ul id="conversations"></ul>
     </nav>
@@ -34,6 +40,31 @@
       <p id="status" role="status"></p>
     </section>
   </main>
+  <main id="briefs" hidden>
+    <nav>
+      <form id="brief-new">
+        <label><input type="radio" name="brief-source" value="paste" checked> Paste Markdown/text</label>
+        <label><input type="radio" name="brief-source" value="spec"> Pinned spec</label>
+        <textarea id="brief-paste" rows="6" placeholder="Paste the brief"></textarea>
+        <input id="brief-spec" hidden placeholder="docs/spec.md@40-hex-commit">
+        <button>Create brief</button>
+      </form>
+      <ul id="brief-list"></ul>
+    </nav>
+    <section>
+      <div id="brief-editor" hidden>
+        <p id="brief-meta"></p>
+        <textarea id="brief-content" rows="16"></textarea>
+        <div class="brief-actions">
+          <button id="brief-save" type="button">Save new version</button>
+          <button id="brief-admit" type="button">Admit to ATQ</button>
+        </div>
+        <ol id="brief-history"></ol>
+      </div>
+      <p id="brief-result" role="status"></p>
+    </section>
+  </main>
   <script src="/app.js"></script>
+  <script src="/briefs.js"></script>
 </body>
 </html>
