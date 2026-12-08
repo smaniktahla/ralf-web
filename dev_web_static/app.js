@@ -23,8 +23,10 @@ async function api(path, options = {}) {
 
 function showLogin() {
   resetBriefs();
+  resetOverview();
   $("chat").hidden = true;
   $("briefs").hidden = true;
+  $("overview").hidden = true;
   $("views").hidden = true;
   $("login").hidden = false;
 }

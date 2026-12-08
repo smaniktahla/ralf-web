@@ -47,7 +47,9 @@ function resetBriefs() {
 function showView(name) {
   $("chat").hidden = name !== "chat";
   $("briefs").hidden = name !== "briefs";
+  $("overview").hidden = name !== "overview";
   if (name === "briefs") briefAction(loadBriefs);
+  if (name === "overview") loadOverview();
 }
 
 async function briefApi(path, options) {

@@ -108,6 +108,69 @@ text, each encoded as UTF-8 and preceded by its byte length as an unsigned
 converts line endings to LF, and trims surrounding empty lines before adding
 one final LF. Markdown spacing is preserved.
 
+## Cockpit overview (read-only)
+
+Open **Overview** after signing in. It lists the admitted ATQ tasks with
+status, title, repo and last activity. When ATQ explicitly links a task to a
+PR, that PR is shown in the task's row. A linked PR the
+listing did not return, such as an older merged PR, is then fetched by number
+(at most 25 lookups per refresh). If it still cannot be fetched, the view says it is
+missing. Without `pr_numbers` the task's PR link shows as unavailable; it is
+never inferred from the task's branch, because branch names can be reused.
+Open PRs not linked by ATQ are listed separately as unlinked. A PR whose state
+GitHub did not report is named, and that repo's open PR list is not claimed
+complete. Tasks are shown 25 per page; **Previous tasks** and
+**Next tasks** fetch other pages (`GET /api/overview?page=N`), and PRs are
+fetched for every repo on the shown page. Open PRs are listed in their own
+pass, so they appear even when older than the fetched history. The open list
+is claimed complete only when it fit in one page or the full history was
+fetched, since a PR closing between page reads can shift another out of view.
+If a repo has more PRs than the fetch limit (10 pages of 100 per pass), or
+GitHub returns PR records the view cannot read, that repo's list is marked
+incomplete. If a later page of a repo's open-PR listing fails (including
+when the request budget or rate limit runs out), the PRs already fetched are
+still shown and linked, and that repo's list is marked incomplete with the
+reason. If an ATQ read fails after returning records for the current ledger
+page, those records stay visible and further records are marked unavailable.
+If every ATQ record on a page lacks a task ID,
+the view says so instead of reporting no tasks. Every refresh fetches live from both
+sources; nothing is cached. The view shows when each source was last
+successfully read. By-number PR lookups show their own time and never
+refresh the time shown for a repo's PR list.
+Values a source did not return are shown as *not reported* or *unavailable*;
+the view never infers them. The only route is `GET /api/overview`, and other
+methods return HTTP 405. The view offers no actions that change ATQ or GitHub.
+
+Enable the built-in read-only readers (contracts in `cockpit_overview.py`):
+
+```sh
+RALF_ATQ_TASKS_URL=https://ATQ-HOST/tasks python3 -B dev_web.py \
+  --atq-reader cockpit_overview:atq_http_tasks \
+  --github-reader cockpit_overview:github_public_pulls
+```
+
+`atq_http_tasks` reads the [ATQ task endpoint](https://github.com/smaniktahla/atq/blob/main/main.py#L172-L197)
+using `GET /tasks?limit=2000&include_deferred=true`. The reader consumes
+the `tasks` list in the response and leaves out proposed and backlog tasks.
+It uses the first line of `instructions` (up to 140 characters, as on the ATQ
+board) as the title, `updated_at` as last activity, and `context.repo` as the
+repository. It links a PR when the dispatcher's `result.pr_url` names a
+GitHub PR in that same repository. If the ATQ listing reaches its task limit,
+the end of the ledger is marked unavailable. A custom `--atq-reader
+MODULE:CALLABLE` can supply the normalized fields described in
+`cockpit_overview.py`.
+`github_public_pulls` sends only unauthenticated GETs, one per page per
+pass per repo, plus one GET per ATQ-linked PR looked up by number, so private
+repos show as unavailable. Neither reader uses credentials. The built-in GitHub
+readers share a budget of 30 requests per refresh, half of GitHub's
+unauthenticated hourly quota. They send no more requests after GitHub reports
+the quota spent. Repos and lookups past that point show as unavailable or
+incomplete. The view states how many requests were used and why they stopped.
+Any other lister with the same contract can be passed as `MODULE:CALLABLE`.
+Without a flag, or if a read fails before returning records, that source shows as unavailable. Without
+ATQ data, the overview fetches nothing from GitHub. A merge is shown only when
+GitHub reports a `merged_at` timestamp.
+
 ## Verification
 
 ```sh

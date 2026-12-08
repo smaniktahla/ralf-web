@@ -12,6 +12,7 @@
     <div id="views" hidden>
       <button type="button" id="show-chat">Chat</button>
       <button type="button" id="show-briefs">Briefs</button>
+      <button type="button" id="show-overview">Overview</button>
       <button id="logout" type="button">Sign out</button>
       <span id="brief-busy" role="status"></span>
     </div>
@@ -64,7 +65,32 @@
       <p id="brief-result" role="status"></p>
     </section>
   </main>
+  <main id="overview" hidden>
+    <section>
+      <p id="overview-zero-inference" class="zero-inference">
+        Zero inference while viewing: this read-only view shows only what ATQ and GitHub
+        returned on the last refresh. Nothing is cached, inferred or changed here; anything a
+        source did not return is labelled as not reported or unavailable.
+      </p>
+      <div class="overview-actions">
+        <button id="overview-refresh" type="button">Refresh</button>
+        <button id="overview-prev" type="button" disabled>Previous tasks</button>
+        <button id="overview-next" type="button" disabled>Next tasks</button>
+        <span id="overview-page"></span>
+        <span id="overview-state" role="status"></span>
+      </div>
+      <ul id="overview-freshness" aria-label="Data freshness"></ul>
+      <table>
+        <thead><tr><th>Task</th><th>Status</th><th>Title</th><th>Repo</th>
+          <th>Last activity</th><th>Pull requests</th></tr></thead>
+        <tbody id="overview-rows"></tbody>
+      </table>
+      <p id="overview-empty"></p>
+      <ul id="overview-open" aria-label="Open pull requests not linked to a task"></ul>
+    </section>
+  </main>
   <script src="/app.js"></script>
   <script src="/briefs.js"></script>
+  <script src="/overview.js"></script>
 </body>
 </html>

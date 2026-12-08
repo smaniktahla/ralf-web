@@ -27,6 +27,13 @@ section { display: flex; flex-direction: column; padding: .8rem; min-height: 0; 
 #brief-meta, #brief-history { color: #666; font-size: .9em; }
 .brief-actions { display: flex; gap: .5rem; margin: .4rem 0; }
 #brief-result[data-kind="error"] { color: #a33; }
+#overview { grid-template-columns: minmax(0, 1fr); }
+#overview section { overflow: auto; }
+.zero-inference { background: #fff8e0; border: 1px solid #e6d28a; padding: .5rem .7rem; margin: 0 0 .5rem; }
+.overview-actions { display: flex; gap: .6rem; align-items: baseline; }
+#overview-freshness, #overview-open, #overview-empty, #overview-state { color: #666; font-size: .9em; }
+#overview table { border-collapse: collapse; width: 100%; }
+#overview th, #overview td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #eee; vertical-align: top; overflow-wrap: anywhere; }
 
 @media (max-width: 640px) {
   main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
