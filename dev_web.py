@@ -30,6 +30,7 @@ import time
 from wsgiref.simple_server import WSGIServer, make_server
 
 from cockpit_briefs import Briefs, brief_route, git_spec_resolver
+from cockpit_portfolio import PORTFOLIO_PATHS, Portfolio, portfolio_route
 from dev_backend import read_object, read_sse, response, sse
 from dev_chat import MAX_HISTORY, STREAM_KEEPALIVE_SECONDS
 
@@ -41,6 +42,7 @@ STATIC_FILES = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/briefs.js": ("briefs.js", "text/javascript; charset=utf-8"),
+    "/portfolio.js": ("portfolio.js", "text/javascript; charset=utf-8"),
 }
 CONVERSATION = re.compile(r"/api/conversations/([A-Za-z0-9_-]{1,64})")
 MESSAGES = re.compile(r"/api/conversations/([A-Za-z0-9_-]{1,64})/messages")
@@ -288,7 +290,8 @@ def _stream(events):
             return
 
 
-def web_app(store, relay, verify_session, login, *, logout=None, origin=None, briefs=None):
+def web_app(store, relay, verify_session, login, *, logout=None, origin=None, briefs=None,
+            portfolio=None):
     def cookie(value, *, clear=False):
         suffix = "; Secure" if origin and origin.startswith("https:") else ""
         age = 0 if clear else SESSION_TTL
@@ -311,7 +314,10 @@ def web_app(store, relay, verify_session, login, *, logout=None, origin=None, br
             request_origin = environ.get("HTTP_ORIGIN")
             if request_origin and origin and request_origin != origin:
                 return reply(start_response, HTTPStatus.FORBIDDEN)
-            if environ.get("CONTENT_TYPE", "").split(";", 1)[0].lower() != "application/json":
+            # Portfolio routes are GET-only: their route answers 405 whatever the body type.
+            read_only = portfolio is not None and path in PORTFOLIO_PATHS
+            if (environ.get("CONTENT_TYPE", "").split(";", 1)[0].lower() != "application/json"
+                    and not read_only):
                 return reply(start_response, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
         if (method, path) == ("POST", "/api/login"):
             try:
@@ -337,6 +343,11 @@ def web_app(store, relay, verify_session, login, *, logout=None, origin=None, br
                          {"id": store.create_conversation(principal)})
         if briefs is not None:
             handled = brief_route(briefs, principal, method, path, environ)
+            if handled is not None:
+                return reply(start_response, *handled)
+        if portfolio is not None:
+            handled = portfolio_route(portfolio, principal, method, path,
+                                      environ.get("QUERY_STRING", ""))
             if handled is not None:
                 return reply(start_response, *handled)
 
@@ -404,6 +415,9 @@ def main():
                         help="local git clone that pinned spec references resolve against")
     parser.add_argument("--atq-adapter", metavar="MODULE:CALLABLE",
                         help="existing idempotent ATQ adapter (admission disabled by default)")
+    parser.add_argument("--portfolio-file", type=Path,
+                        help="path to canonical design-specs/portfolio/master-portfolio.yaml"
+                             " (or set RALF_PORTFOLIO_FILE)")
     args = parser.parse_args()
     if args.hash_password:
         print(encode_password(getpass("Owner password: ")))
@@ -438,8 +452,17 @@ def main():
     store = Store(args.db)
     briefs = Briefs(args.db, admit_task=admit_task,
                     resolve_spec=git_spec_resolver(args.spec_repo))
+    portfolio_path = args.portfolio_file
+    if portfolio_path is None:
+        env_portfolio = os.environ.get("RALF_PORTFOLIO_FILE", "").strip()
+        portfolio_path = Path(env_portfolio) if env_portfolio else None
+    if portfolio_path is None:
+        print("Portfolio file not configured; pass --portfolio-file or set RALF_PORTFOLIO_FILE",
+              file=sys.stderr)
+    portfolio = Portfolio(portfolio_path)
     app = web_app(store, Relay(store, hermes_upstream(args.chat_port, chat_key)),
-                  sessions.verify, sessions.login, logout=sessions.logout, origin=origin, briefs=briefs)
+                  sessions.verify, sessions.login, logout=sessions.logout, origin=origin,
+                  briefs=briefs, portfolio=portfolio)
     with make_server(str(address), args.port, app, server_class=ThreadingWSGIServer) as server:
         if tls:
             server.socket = tls.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)

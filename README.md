@@ -129,6 +129,34 @@ text, each encoded as UTF-8 and preceded by its byte length as an unsigned
 converts line endings to LF, and trims surrounding empty lines before adding
 one final LF. Markdown spacing is preserved.
 
+## Master portfolio view
+
+Open **Portfolio** after signing in to inspect the canonical strategic portfolio
+from `design-specs/portfolio/master-portfolio.yaml` alongside ATQ and GitHub
+references, with zero LLM inference while viewing and no mutation routes.
+
+Point the browser server at your local `design-specs` checkout with
+`--portfolio-file` (or `RALF_PORTFOLIO_FILE`):
+
+```sh
+python3 -B dev_web.py \
+  --portfolio-file /path/to/design-specs/portfolio/master-portfolio.yaml
+```
+
+The backend exposes two authenticated, `GET`-only endpoints (non-`GET` requests
+return `405 Method Not Allowed` with `Allow: GET`):
+
+- `GET /api/portfolio` — reads the YAML file fresh on each request and supports
+  query filters (`portfolio`, `state`, `priority`, `verification_status`,
+  `only_blocked`, `only_decisions`, `only_stale`, `stale_days`, `q`).
+- `GET /api/portfolio/exceptions` — generates a deterministic
+  management-by-exception JSON and Markdown digest listing open executive
+  decisions, blocked initiatives, stale/unverified entries, and any broken
+  dependency references.
+
+Without `--portfolio-file` / `RALF_PORTFOLIO_FILE`, the view remains available
+and explicitly reports the source as unavailable rather than inventing state.
+
 ## Verification
 
 ```sh

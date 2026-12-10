@@ -24,8 +24,10 @@ async function api(path, options = {}) {
 
 function showLogin() {
   resetBriefs();
+  if (typeof resetPortfolio === "function") resetPortfolio();
   $("chat").hidden = true;
   $("briefs").hidden = true;
+  $("portfolio").hidden = true;
   $("views").hidden = true;
   $("login").hidden = false;
 }
