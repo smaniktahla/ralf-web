@@ -9,8 +9,10 @@ from __future__ import annotations
 import datetime as dt
 import json
 import subprocess
+import threading
 import unittest
 from contextlib import redirect_stderr
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -323,6 +325,215 @@ class CockpitPortfolioTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(raw)["summary"]["total"], 4)
 
+    def test_live_atq_enrichment_with_mocked_http_server(self):
+        stats_payload = {
+            "total": 102,
+            "by_status": {
+                "active": 1,
+                "pending": 10,
+                "escalated": 2,
+                "failed": 1,
+                "backlog": 3,
+                "done": 85,
+            },
+        }
+        tasks_payload = {
+            "tasks": [
+                {
+                    "id": "935fa5e7",
+                    "status": "escalated",
+                    "assigned_to": "antigravity",
+                    "updated_at": "2026-12-10T01:02:03",
+                    "context": {"title": "Approve AI1 GPU window (live title)"},
+                    "result": {"pr_url": "https://github.com/smaniktahla/design-specs/pull/45"},
+                    "error": "Waiting for executive approval",
+                }
+            ]
+        }
+
+        class MockAtqHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/stats":
+                    body = json.dumps(stats_payload).encode()
+                elif self.path.startswith("/tasks?"):
+                    body = json.dumps(tasks_payload).encode()
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):  # noqa: A002
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), MockAtqHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        atq_url = f"http://127.0.0.1:{server.server_port}"
+        portfolio = Portfolio(self.yaml_file, atq_url=atq_url, atq_timeout=2.0,
+                              clock=self.clock, today=self.today)
+        h = PortfolioHarness(self.db, portfolio)
+        cookie = h.login()
+
+        status, _, raw = call(h.app, "GET", PORTFOLIO_PATH, cookie=cookie)
+        self.assertEqual(status, 200)
+        data = json.loads(raw)
+        self.assertEqual(data["atq_live"]["status"], "ok")
+        self.assertEqual(data["atq_live"]["matched_tasks"], 1)
+        self.assertEqual(data["atq_live"]["drifted_tasks"], 1)
+        self.assertEqual(data["atq_live"]["queue_summary"]["active"], 1)
+        self.assertEqual(data["atq_live"]["queue_summary"]["escalated"], 2)
+        self.assertEqual(data["atq_live"]["queue_summary"]["blocked"], 3)
+
+        by_id = {x["id"]: x for x in data["initiatives"]}
+        ai001_task = by_id["AI-001"]["atq_tasks"][0]
+        self.assertEqual(ai001_task["yaml_status"], "active")
+        self.assertEqual(ai001_task["live_status"], "escalated")
+        self.assertEqual(ai001_task["live_title"], "Approve AI1 GPU window (live title)")
+        self.assertEqual(ai001_task["live_pr_url"], "https://github.com/smaniktahla/design-specs/pull/45")
+        self.assertTrue(ai001_task["status_drifted"])
+        self.assertTrue(by_id["AI-001"]["live_atq_summary"]["has_alerts"])
+
+        # only_atq_alerts filter returns only AI-001
+        status, _, raw = call(h.app, "GET", PORTFOLIO_PATH, cookie=cookie, QUERY_STRING="only_atq_alerts=1")
+        self.assertEqual(status, 200)
+        self.assertEqual([x["id"] for x in json.loads(raw)["initiatives"]], ["AI-001"])
+
+        # Exceptions report surfaces live ATQ alerts, status drift, and queue summary
+        status, _, raw = call(h.app, "GET", PORTFOLIO_EXCEPTIONS_PATH, cookie=cookie)
+        self.assertEqual(status, 200)
+        report = json.loads(raw)
+        self.assertEqual(report["atq_live"]["status"], "ok")
+        self.assertEqual(report["counts"]["live_atq_alerts"], 1)
+        self.assertEqual(report["counts"]["atq_status_drift"], 1)
+        self.assertIn("Live ATQ Escalations & Failures", report["markdown"])
+        self.assertIn("active` → `escalated`", report["markdown"])
+
+    def test_live_atq_unreachable_falls_back_gracefully(self):
+        def failing_fetcher(url: str):
+            raise OSError("connection refused")
+
+        portfolio = Portfolio(
+            self.yaml_file,
+            atq_url="http://127.0.0.1:9",
+            atq_fetcher=failing_fetcher,
+            clock=self.clock,
+            today=self.today,
+        )
+        h = PortfolioHarness(self.db, portfolio)
+        cookie = h.login()
+        status, _, raw = call(h.app, "GET", PORTFOLIO_PATH, cookie=cookie)
+        self.assertEqual(status, 200)
+        data = json.loads(raw)
+        self.assertEqual(data["source"]["status"], "ok")
+        self.assertEqual(data["atq_live"]["status"], "unavailable")
+        self.assertEqual(data["summary"]["total"], 4)
+        self.assertIsNone(data["initiatives"][0]["atq_tasks"][0]["live_status"])
+
+    def test_standalone_portfolio_only_mode_private_network_and_token_auth(self):
+        captured = {}
+
+        class FakeServer:
+            def __init__(self, addr, port, app, server_class=None):
+                captured["addr"] = addr
+                captured["port"] = port
+                captured["app"] = app
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def serve_forever(self):
+                pass
+
+        # 1) Standalone --portfolio-only --trust-private-network needs NO RALF_DEV_CHAT_KEY or --db
+        argv = [
+            "dev_web.py",
+            "--portfolio-only",
+            "--trust-private-network",
+            "--host", "0.0.0.0",
+            "--port", "18640",
+            "--portfolio-file", str(self.yaml_file),
+        ]
+        err = StringIO()
+        with patch.dict("os.environ", {}, clear=True), \
+             patch("sys.argv", argv), \
+             patch("dev_web.make_server", FakeServer), \
+             redirect_stderr(err):
+            main()
+
+        app = captured["app"]
+        self.assertEqual(captured["addr"], "0.0.0.0")
+        self.assertEqual(captured["port"], 18640)
+
+        # Health & config endpoints
+        status, _, raw = call(app, "GET", "/healthz", REMOTE_ADDR="10.10.10.225")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw), {"ok": True, "mode": "portfolio_only"})
+
+        status, _, raw = call(app, "GET", "/api/config", REMOTE_ADDR="100.81.241.9")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw)["mode"], "portfolio_only")
+        self.assertFalse(json.loads(raw)["auth_required"])
+
+        # Private LAN and Tailscale clients can read portfolio without login
+        status, _, raw = call(app, "GET", PORTFOLIO_PATH, REMOTE_ADDR="10.10.10.225")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw)["summary"]["total"], 4)
+
+        status, _, raw = call(app, "GET", PORTFOLIO_EXCEPTIONS_PATH, REMOTE_ADDR="100.81.241.9")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw)["counts"]["executive_decisions"], 1)
+
+        # Public client IP is blocked with 403
+        status, _, _ = call(app, "GET", PORTFOLIO_PATH, REMOTE_ADDR="8.8.8.8")
+        self.assertEqual(status, 403)
+
+        # Chat and briefs routes are disabled (404); portfolio mutations return 405
+        status, _, _ = call(app, "GET", "/api/conversations", REMOTE_ADDR="10.10.10.225")
+        self.assertEqual(status, 404)
+        status, _, _ = call(app, "POST", PORTFOLIO_PATH, body=b"{}", REMOTE_ADDR="10.10.10.225")
+        self.assertEqual(status, 405)
+
+        # 2) Standalone --portfolio-only with RALF_PORTFOLIO_TOKEN enforces read-only bearer auth
+        argv_tok = [
+            "dev_web.py",
+            "--portfolio-only",
+            "--host", "10.10.10.253",
+            "--port", "18640",
+            "--portfolio-file", str(self.yaml_file),
+        ]
+        with patch.dict("os.environ", {"RALF_PORTFOLIO_TOKEN": "readonly-secret-token"}, clear=True), \
+             patch("sys.argv", argv_tok), \
+             patch("dev_web.make_server", FakeServer), \
+             redirect_stderr(StringIO()):
+            main()
+        tok_app = captured["app"]
+        status, _, _ = call(tok_app, "GET", PORTFOLIO_PATH)
+        self.assertEqual(status, 401)
+        status, _, raw = call(
+            tok_app, "GET", PORTFOLIO_PATH, HTTP_AUTHORIZATION="Bearer readonly-secret-token"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw)["summary"]["total"], 4)
+
+        # 3) --trust-private-network without --portfolio-only is rejected
+        with patch.dict("os.environ", {"RALF_DEV_CHAT_KEY": CHAT_KEY, "RALF_DEV_WEB_PASSWORD": PASSWORD}, clear=True), \
+             patch("sys.argv", ["dev_web.py", "--trust-private-network"]), \
+             redirect_stderr(StringIO()):
+            with self.assertRaises(SystemExit) as cm:
+                main()
+            self.assertNotEqual(cm.exception.code, 0)
+
     def test_browser_portfolio_script_renders_filters_exceptions_and_resets(self):
         root = Path(__file__).resolve().parent
         result = subprocess.run(
@@ -334,8 +545,10 @@ const vm = require("node:vm");
 function makeEl(tag, id = "") {
   return {
     tag, id, hidden: false, value: "", checked: false, textContent: "",
-    className: "", options: [], children: [], listeners: {},
+    className: "", title: "", href: "", target: "", rel: "", download: "",
+    options: [], children: [], listeners: {}, attrs: {},
     classList: { _s: new Set(), add(c) { this._s.add(c); } },
+    setAttribute(k, v) { this.attrs[k] = v; },
     append(...nodes) {
       for (const n of nodes) {
         this.children.push(n);
@@ -345,14 +558,18 @@ function makeEl(tag, id = "") {
     replaceChildren(...nodes) { this.children = []; this.append(...nodes); },
     addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
     trigger(ev) { return Promise.all((this.listeners[ev] || []).map(fn => fn())); },
+    click() { this._clicked = true; },
+    remove() { this._removed = true; },
   };
 }
 
 const ids = [
   "show-portfolio", "pf-refresh", "pf-reset", "pf-exceptions-toggle",
+  "pf-copy-md", "pf-download-md", "pf-export-status",
   "pf-portfolio", "pf-state", "pf-priority", "pf-verification",
-  "pf-only-blocked", "pf-only-decisions", "pf-only-stale", "pf-search",
-  "portfolio-summary", "portfolio-rows", "portfolio-source",
+  "pf-only-blocked", "pf-only-decisions", "pf-only-stale", "pf-only-atq-alerts", "pf-search",
+  "portfolio-summary", "portfolio-atq-bar", "portfolio-pills",
+  "portfolio-rows", "portfolio-source",
   "portfolio-empty", "portfolio-state", "portfolio-exceptions",
   "portfolio-exceptions-body", "portfolio-exceptions-md",
 ];
@@ -363,26 +580,49 @@ const $ = id => elements[id];
 const calls = [];
 const sampleSnapshot = {
   source: { status: "ok", path: "/tmp/master-portfolio.yaml", reconciliation_date: "2026-12-09", modified_at: 1796875100 },
+  atq_live: {
+    status: "ok", url: "http://10.10.10.226:8700", matched_tasks: 1, missing_tasks: 0, drifted_tasks: 1,
+    queue_summary: { total: 100, active: 1, pending: 10, escalated: 2, failed: 1, backlog: 5, blocked: 3 }
+  },
   portfolios: [{ id: "shared_ai_infrastructure", name: "Shared AI Infrastructure" }],
-  summary: { total: 1, filtered: 1, by_priority: { P0: 1 }, blocked_count: 1, decisions_count: 1, stale_count: 0, unverified_or_partial_count: 0 },
+  summary: {
+    total: 1, filtered: 1, by_priority: { P0: 1 }, by_portfolio: { shared_ai_infrastructure: 1 },
+    blocked_count: 1, with_blockers_count: 1, decisions_count: 1, stale_count: 0,
+    unverified_or_partial_count: 0, atq_alerts_initiatives_count: 1
+  },
   initiatives: [{
     id: "AI-001", name: "Router <script>alert(1)</script>", portfolio: "shared_ai_infrastructure",
     priority: "P0", state: "blocked", verification_status: "verified", last_verified: "2026-12-10",
     owner: "Salil", assigned_agent: "AGY", dependencies: [], dependents: ["AI-002"],
     unresolved_dependencies: [], blockers: ["Window approval"], executive_decisions_required: ["Approve AI1"],
-    atq_tasks: [{ id: "935fa5e7", status: "active" }], repos_and_prs: [{ repo: "smaniktahla/design-specs", prs: ["#45"] }],
+    atq_tasks: [{
+      id: "935fa5e7", status: "active", yaml_status: "active", live_status: "escalated",
+      live_title: "Approve AI1 GPU window", status_drifted: true,
+      live_pr_url: "https://github.com/smaniktahla/design-specs/pull/45"
+    }],
+    repos_and_prs: [{ repo: "smaniktahla/design-specs", prs: ["#45 (merged)"] }],
     next_action: "Run Phase 2", is_stale: false
   }]
 };
 const sampleExceptions = {
   executive_decisions: [{ priority: "P0", initiative_id: "AI-001", initiative_name: "Router", decision: "Approve AI1" }],
+  blocked_initiatives: [{ priority: "P0", state: "blocked", id: "AI-001", name: "Router", blockers: ["Window approval"] }],
+  live_atq_alerts: [{ priority: "P0", initiative_id: "AI-001", task_id: "935fa5e7", live_status: "escalated", live_title: "Approve AI1 GPU window" }],
+  atq_status_drift: [{ initiative_id: "AI-001", task_id: "935fa5e7", yaml_status: "active", live_status: "escalated" }],
   markdown: "# Management-by-Exception Portfolio Report\n- Approve AI1"
 };
 
 let lastView = null;
+let copiedText = "";
+let createdDownloadEl = null;
 const context = vm.createContext({
-  $, URLSearchParams, AbortController, Date, Set, Array,
-  document: { createElement: tag => makeEl(tag) },
+  $, URLSearchParams, AbortController, Date, Set, Array, Blob,
+  URL: { createObjectURL: () => "blob:test", revokeObjectURL: () => {} },
+  navigator: { clipboard: { writeText: async (t) => { copiedText = t; } } },
+  document: {
+    createElement: tag => makeEl(tag),
+    body: { appendChild: el => { createdDownloadEl = el; } },
+  },
   showView: name => { lastView = name; },
   api: async (path) => {
     calls.push(path);
@@ -393,6 +633,13 @@ const context = vm.createContext({
 
 vm.runInContext(fs.readFileSync("dev_web_static/portfolio.js", "utf8"), context);
 
+function collectLinks(node, out = []) {
+  if (!node || typeof node !== "object") return out;
+  if (node.tag === "a") out.push(node);
+  for (const c of node.children || []) collectLinks(c, out);
+  return out;
+}
+
 (async () => {
   await $("show-portfolio").trigger("click");
   assert.equal(lastView, "portfolio");
@@ -402,6 +649,19 @@ vm.runInContext(fs.readFileSync("dev_web_static/portfolio.js", "utf8"), context)
   assert.equal($("portfolio-rows").children.length, 1);
   assert.equal($("pf-portfolio").options.length, 1);
   assert.ok($("portfolio-source").textContent.includes("2026-12-09"));
+  assert.ok($("portfolio-atq-bar").children.some(c => c.textContent.includes("connected")));
+  assert.ok($("portfolio-pills").children.length >= 6);
+
+  // Verify clickable GitHub repo + PR links rendered in references column
+  const links = collectLinks($("portfolio-rows"));
+  assert.ok(links.some(a => a.href === "https://github.com/smaniktahla/design-specs"));
+  assert.ok(links.some(a => a.href === "https://github.com/smaniktahla/design-specs/pull/45"));
+
+  // Click P0 quick filter pill
+  const p0Pill = $("portfolio-pills").children.find(b => b.textContent.startsWith("P0 "));
+  assert.ok(p0Pill);
+  await p0Pill.trigger("click");
+  assert.ok(calls.at(-1).includes("priority=P0"));
 
   $("pf-priority").value = "P0";
   $("pf-only-blocked").checked = true;
@@ -415,6 +675,11 @@ vm.runInContext(fs.readFileSync("dev_web_static/portfolio.js", "utf8"), context)
   assert.equal(calls.at(-1), "/api/portfolio/exceptions");
   assert.equal($("portfolio-exceptions").hidden, false);
   assert.ok($("portfolio-exceptions-md").textContent.includes("Approve AI1"));
+
+  await $("pf-copy-md").trigger("click");
+  assert.ok(copiedText.includes("Approve AI1"));
+  await $("pf-download-md").trigger("click");
+  assert.ok(createdDownloadEl && createdDownloadEl.download.endsWith(".md") && createdDownloadEl._clicked);
 
   vm.runInContext("resetPortfolio()", context);
   assert.equal($("portfolio-rows").children.length, 0);
