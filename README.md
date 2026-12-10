@@ -129,6 +129,61 @@ text, each encoded as UTF-8 and preceded by its byte length as an unsigned
 converts line endings to LF, and trims surrounding empty lines before adding
 one final LF. Markdown spacing is preserved.
 
+## Master portfolio view
+
+Open **Portfolio** after signing in (or launch directly in standalone operational
+mode) to inspect the canonical strategic portfolio from
+`design-specs/portfolio/master-portfolio.yaml` alongside live read-only ATQ
+statuses and clickable GitHub PR references, with zero LLM inference while
+viewing and no mutation routes.
+
+Point the browser server at your local `design-specs` checkout with
+`--portfolio-file` (or `RALF_PORTFOLIO_FILE`), and optionally enable live
+read-only ATQ enrichment with `--atq-url` (or `RALF_ATQ_URL`):
+
+```sh
+python3 -B dev_web.py \
+  --portfolio-file /path/to/design-specs/portfolio/master-portfolio.yaml \
+  --atq-url http://10.10.10.226:8700
+```
+
+For a dedicated 24/7 read-only operational dashboard that does not depend on
+`dev_chat` or SQLite, pass `--portfolio-only`:
+
+```sh
+python3 -B dev_web.py --portfolio-only --trust-private-network \
+  --host 10.10.10.253 --port 18640 \
+  --portfolio-file /path/to/design-specs/portfolio/master-portfolio.yaml \
+  --atq-url http://10.10.10.226:8700
+```
+
+In `--portfolio-only` mode, the UI opens directly into the Portfolio &
+Exceptions view with one-click filter pills, live ATQ status badges, clickable
+GitHub PR links, and one-click Markdown copy/download. Use
+`--trust-private-network` only on trusted private LAN/Tailscale interfaces
+(public source IPs are rejected with `403`), or omit it and set
+`RALF_PORTFOLIO_TOKEN` / owner credentials. See
+`docs/portfolio-dashboard-ops.md` for the Docker Compose operational runbook.
+
+The backend exposes read-only `GET`-only endpoints (non-`GET` requests on
+portfolio routes return `405 Method Not Allowed` with `Allow: GET`):
+
+- `GET /healthz` — lightweight liveness probe (`{"ok": true, "mode": ...}`).
+- `GET /api/config` — reports server mode (`full` vs `portfolio_only`), auth
+  requirement, and whether live ATQ enrichment is configured.
+- `GET /api/portfolio` — reads the YAML file fresh on each request, optionally
+  enriches linked ATQ tasks and queue summary counts (falling back gracefully if
+  ATQ is offline), and supports query filters (`portfolio`, `state`, `priority`,
+  `verification_status`, `only_blocked`, `only_decisions`, `only_stale`,
+  `only_atq_alerts`, `stale_days`, `q`).
+- `GET /api/portfolio/exceptions` — generates a deterministic
+  management-by-exception JSON and Markdown digest listing open executive
+  decisions, blocked initiatives, live ATQ escalations/failures and status
+  drift, stale/unverified entries, and any broken dependency references.
+
+Without `--portfolio-file` / `RALF_PORTFOLIO_FILE`, the view remains available
+and explicitly reports the source as unavailable rather than inventing state.
+
 ## Verification
 
 ```sh

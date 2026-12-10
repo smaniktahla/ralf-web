@@ -24,8 +24,10 @@ async function api(path, options = {}) {
 
 function showLogin() {
   resetBriefs();
+  if (typeof resetPortfolio === "function") resetPortfolio();
   $("chat").hidden = true;
   $("briefs").hidden = true;
+  $("portfolio").hidden = true;
   $("views").hidden = true;
   $("login").hidden = false;
 }
@@ -249,6 +251,38 @@ $("logout").addEventListener("click", () => briefAction(async () => {
 }));
 
 async function start() {
+  let config = null;
+  try {
+    const cfgRes = await fetch("/api/config", { credentials: "same-origin" });
+    if (cfgRes.ok) config = await cfgRes.json();
+  } catch {
+    config = null;
+  }
+  if (config && config.mode === "portfolio_only") {
+    document.title = "Ralf · Master Portfolio Dashboard";
+    const sub = $("header-subtitle");
+    if (sub) sub.textContent = "Master Portfolio Dashboard (read-only)";
+    if ($("show-chat")) $("show-chat").hidden = true;
+    if ($("show-briefs")) $("show-briefs").hidden = true;
+    if ($("logout") && !config.auth_required) $("logout").hidden = true;
+    $("chat").hidden = true;
+    $("briefs").hidden = true;
+    if (config.auth_required) {
+      try {
+        await api("/api/portfolio");
+      } catch {
+        return;
+      }
+    }
+    $("login").hidden = true;
+    $("views").hidden = false;
+    $("portfolio").hidden = false;
+    if (typeof loadPortfolio === "function") await loadPortfolio();
+    if (typeof loadPortfolioExceptions === "function") {
+      await loadPortfolioExceptions({ forceOpen: true });
+    }
+    return;
+  }
   try {
     await loadConversations();
   } catch {

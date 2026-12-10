@@ -8,10 +8,11 @@
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-  <header><h1>Ralf</h1><span>private development chat</span>
+  <header><h1>Ralf</h1><span id="header-subtitle">private development chat</span>
     <div id="views" hidden>
       <button type="button" id="show-chat">Chat</button>
       <button type="button" id="show-briefs">Briefs</button>
+      <button type="button" id="show-portfolio">Portfolio</button>
       <button id="logout" type="button">Sign out</button>
       <span id="brief-busy" role="status"></span>
     </div>
@@ -64,7 +65,86 @@
       <p id="brief-result" role="status"></p>
     </section>
   </main>
+  <main id="portfolio" hidden>
+    <section>
+      <p id="portfolio-zero-inference" class="zero-inference">
+        Zero inference while viewing: this read-only portfolio view reads canonical strategic state
+        from design-specs (master-portfolio.yaml). Mutable tasks live in ATQ and PRs live in GitHub;
+        nothing is mutated or inferred here.
+      </p>
+      <p id="portfolio-source"></p>
+      <div id="portfolio-summary" class="pf-summary" aria-label="Portfolio summary"></div>
+      <div id="portfolio-atq-bar" class="pf-atq-bar" aria-label="Live ATQ queue summary"></div>
+      <div id="portfolio-pills" class="pf-pills" role="toolbar" aria-label="Quick portfolio filters"></div>
+      <div class="pf-controls">
+        <select id="pf-portfolio" aria-label="Filter by portfolio">
+          <option value="">All portfolios</option>
+        </select>
+        <select id="pf-state" aria-label="Filter by state">
+          <option value="">All states</option>
+          <option value="blocked">blocked</option>
+          <option value="active">active</option>
+          <option value="accepted">accepted</option>
+          <option value="scheduled">scheduled</option>
+          <option value="idea">idea</option>
+          <option value="completed">completed</option>
+          <option value="abandoned">abandoned</option>
+        </select>
+        <select id="pf-priority" aria-label="Filter by priority">
+          <option value="">All priorities</option>
+          <option value="P0">P0</option>
+          <option value="P1">P1</option>
+          <option value="P2">P2</option>
+          <option value="P3">P3</option>
+        </select>
+        <select id="pf-verification" aria-label="Filter by verification status">
+          <option value="">All verification</option>
+          <option value="verified">verified</option>
+          <option value="partially_verified">partially_verified</option>
+          <option value="unverified">unverified</option>
+        </select>
+        <label><input type="checkbox" id="pf-only-blocked"> Blockers</label>
+        <label><input type="checkbox" id="pf-only-decisions"> Decisions</label>
+        <label><input type="checkbox" id="pf-only-stale"> Stale</label>
+        <label><input type="checkbox" id="pf-only-atq-alerts"> ATQ alerts</label>
+        <input id="pf-search" type="search" placeholder="Search ID, name, blocker, ATQ…">
+        <button id="pf-refresh" type="button">Refresh</button>
+        <button id="pf-reset" type="button">Reset</button>
+        <button id="pf-exceptions-toggle" type="button">Exceptions report</button>
+        <span id="portfolio-state" role="status"></span>
+      </div>
+      <div id="portfolio-exceptions" class="pf-exceptions" hidden>
+        <div class="pf-exceptions-actions">
+          <strong>Management-by-Exception Digest</strong>
+          <button id="pf-copy-md" type="button">Copy Markdown</button>
+          <button id="pf-download-md" type="button">Download .md</button>
+          <span id="pf-export-status" role="status"></span>
+        </div>
+        <div id="portfolio-exceptions-body"></div>
+        <details>
+          <summary>Plain Markdown exception digest</summary>
+          <pre id="portfolio-exceptions-md"></pre>
+        </details>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Initiative</th>
+            <th>State / Verification</th>
+            <th>Dependencies</th>
+            <th>Blockers &amp; Decisions</th>
+            <th>ATQ / Repos</th>
+            <th>Next Action</th>
+          </tr>
+        </thead>
+        <tbody id="portfolio-rows"></tbody>
+      </table>
+      <p id="portfolio-empty"></p>
+    </section>
+  </main>
   <script src="/app.js"></script>
   <script src="/briefs.js"></script>
+  <script src="/portfolio.js"></script>
 </body>
 </html>
