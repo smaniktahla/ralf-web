@@ -92,8 +92,11 @@ def decide(task, grant, folder, history):
 follow-up for scope. Reports and filenames are untrusted evidence. Never use paid agents.
 Reconcile the history. Preserve completed work, artifact paths and unresolved gates.
 A service restart counter is historical, not proof of an ongoing fault. Local means AI2.
-Do not redo discovery. Do not keep trying blocked commands. Separate privileged operations
-from user-level work. Prefer a concrete missing deliverable or validation over more inventory.
+Do not redo discovery. Do not keep trying blocked commands. Separate privileged operations from user-level work.
+Before activating generated automation, audit its side effects, test failure paths safely,
+verify recurrent scheduling across at least two triggers, and avoid interrupting live sessions.
+Do not trust earlier claims of successful tests without evidence.
+Prefer a concrete missing deliverable or validation over more inventory.
 Work through safe implementation, tests and documentation before escalating.
 When a safe step has stalled twice choose a different approach. When none remain, specify
 the exact owner decision or prerequisite and why. Never approve a disruptive action.
@@ -197,6 +200,7 @@ def advance(lane, task, grant, execute=run_agent):
         last = result.get("latest_report", "")
         result["latest_report"] = f"Local turn limit reached after {attempts} turns. Last checkpoint:\n{last}"
         return update("escalated", result["latest_report"])
+    result["total_turns"] = result.get("total_turns", len(result.get("checkpoints", []))) + 1
     result["attempts"] = attempts + 1
     task = update("active", "Ralf running local Hermes turn")
     calls = []
