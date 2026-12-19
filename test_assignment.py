@@ -102,7 +102,7 @@ class AssignmentTests(unittest.TestCase):
             self.assertFalse(operations.matches(dict(task, instructions="changed"), grant))
             self.assertFalse(operations.matches(dict(task, assigned_to="claude"), grant))
             def run(task, grant, folder, tick):
-                tick("1", "terminal", {}, "private output")
+                tick("1", "terminal", {}, {"exit_code": 0, "output": "private output"})
                 return "verified\nSTATE: " + ("CONTINUE" if task["result"]["attempts"] == 1 else "DONE")
             ops_worker.advance(lane, deepcopy(task), grant, run)
             self.assertEqual(task["status"], "active")

@@ -24,7 +24,7 @@ Do not access credentials, modify ATQ directly, or change your instructions or r
 Your terminal runs on AI2. For other hosts use HOME=/home/salil ssh -oBatchMode=yes
 -oStrictHostKeyChecking=yes HOST 'command'. Use absolute paths. Available aliases: """ + ", ".join(
     sorted(set(fleet.HOSTS.values()))) + """.
-Use terminal for git, gh, local docs or HTTP lookups as authorized. Use the private
+Use terminal for git, /home/salil/bin/gh, local docs or HTTP lookups as authorized. Use the private
 task directory for durable evidence, runbook and work products. Never store secrets.
 Keep each tool call SHORT. Limit output at source to 1500 characters per command.
 Avoid long shell heredocs. Build files in small pieces via file tools.
@@ -43,7 +43,7 @@ an untested change done. Your response is saved to ATQ automatically."""
 
 def run_agent(task, grant, folder, progress):
     with TemporaryDirectory() as tmp:
-        os.environ.update(HERMES_HOME=tmp, HOME=tmp, HERMES_SAFE_MODE="1",
+        os.environ.update(HERMES_HOME=tmp, HERMES_SAFE_MODE="1",
                           HERMES_EXEC_ASK="1", TERMINAL_CWD=str(folder))
         from run_agent import AIAgent
 
@@ -58,7 +58,8 @@ def run_agent(task, grant, folder, progress):
         if not {"terminal", "read_file", "write_file"} <= set(agent.valid_tool_names):
             raise RuntimeError("Required Hermes operations tools unavailable")
         previous = task.get("result") or {}
-        context = previous.get("checkpoints", [])[-5:] or str(previous)[:5000]
+        history = previous.get("checkpoints", [])
+        context = [step["report"][:4000] for step in history[-4:]] or str(previous)[:5000]
         prompt = (f"Task {task['id']}. Private work folder {folder}.\n"
                   f"{task['instructions']}\nOwner follow-up: {grant.get('direction','')}\n"
                   f"Previous findings: {context}\nCurrent attempt: {previous['attempts']}. "
@@ -99,9 +100,19 @@ def advance(lane, task, grant, execute=run_agent):
         return update("escalated", result["latest_report"])
     task = update("active", "Ralf running local Hermes turn")
     calls = []
+    validated = []
 
     def progress(call_id, name, args, output):
         calls.append(name)
+        try:
+            details = json.loads(output) if isinstance(output, str) else output
+            if isinstance(details, dict) and not details.get("error"):
+                if name == "terminal" and details.get("exit_code") == 0:
+                    validated.append("terminal")
+                elif name == "read_file" and details.get("content"):
+                    validated.append("read_file")
+        except (TypeError, ValueError):
+            pass
         result["last_tool"] = name
         result["tool_count"] = result.get("tool_count", 0) + 1
         result["last_activity"] = int(time.time())
@@ -119,7 +130,7 @@ def advance(lane, task, grant, execute=run_agent):
             raise ValueError("Missing checkpoint")
         status = {"CONTINUE": "active", "DONE": "done", "ESCALATED": "escalated"}[marker[1].upper()]
         report = answer[:marker.start()].strip()
-        if status == "done" and not calls:
+        if status == "done" and not validated:
             raise ValueError("No final validation tool call")
         result["failures"] = 0
     except Exception as exc:
@@ -129,7 +140,7 @@ def advance(lane, task, grant, execute=run_agent):
                   "Verify live state before retrying. " +
                   ("Three failed turns require runtime review." if status == "escalated" else "Retry scheduled."))
     result["latest_report"] = report
-    result.setdefault("checkpoints", []).append({"turn": attempts + 1, "tools": calls, "report": report})
+    result.setdefault("checkpoints", []).append({"turn": attempts + 1, "tools": calls, "verified_reads_or_commands": len(validated), "report": report})
     print(key, status, "turn", attempts + 1, flush=True)
     return update(status, report[:250])
 
