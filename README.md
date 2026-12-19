@@ -102,14 +102,18 @@ claims these records. Ralf examines available evidence during the chat turn.
 A pending record does not imply unattended follow-up or completion.
 Identical open requests reuse the same ID within the recent ATQ lookup window.
 
-The web worker uses the AI2 service account's SSH configuration with strict
-host key checking. Only fixed diagnostic commands in `fleet.py` are available.
-Name the host alias in the request. OPNsense defaults to vep1, secondary to
-vep2. Use “all hosts” for fleet health. Network investigations include interface
-and transport counters. Routing requests add routes. SSH output is included
-in local inference. Configuration changes and arbitrary shell access are
-outside this interface. Revoke access by removing the alias from HOSTS and
-restarting ralf-web-chat.
+On the authenticated orchestration worker, operations turns have native
+Hermes terminal, process, file and ATQ status tools. Terminal commands run
+as the AI2 service user with its existing SSH and sudo privileges. Treat
+owner login as shell access. The temporary profile is not a security sandbox.
+Hermes approval checks are requested with HERMES_EXEC_ASK. Settings and
+commands in the prompt alone cannot enforce read-only access. No public
+exposure. Ordinary discussion uses status tools only.
+
+Reference an operations ID or a unique initiative such as AIRD-11 to continue
+work or ask for results. The worker saves its latest report on the record
+and streams the answer in the same chat. An open task is not automatically
+marked complete by a model response.
 
 ## Cockpit briefs
 

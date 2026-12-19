@@ -73,3 +73,14 @@ class AssignmentTests(unittest.TestCase):
             admit.assert_called_once_with(None, brief, retry=True)
         history.append({"role": "user", "content": "Discuss the router"})
         self.assertIsNone(intent.retry_brief(retry, history))
+
+    def test_direct_investigation(self):
+        existing = {"id":"1013de45", "instructions":"AIRD-11", "status":"pending"}
+        agent = Mock(return_value="Findings")
+        with patch("operations.lookup", return_value=existing), patch("operations.admit") as admit, \
+                patch("operations.save_report") as save:
+            turn = owner_turn(Mock(), Mock(), classify=lambda _: "ENGINEERING", investigate=agent)
+            self.assertIn("Findings", turn("Investigate 1013de45", []))
+            self.assertIn("AIRD-11", agent.call_args.args[0])
+            save.assert_called_once_with(None,"1013de45","Findings")
+            admit.assert_not_called()
