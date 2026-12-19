@@ -64,9 +64,13 @@ def run_agent(task, grant, folder, progress):
                   f"Previous findings: {context}\nCurrent attempt: {previous['attempts']}. "
                   "Use tools now. End with the STATE line.")
         result = agent.run_conversation(prompt, conversation_history=[])
+        answer = result.get("final_response") or ""
         if not result.get("completed"):
-            raise RuntimeError("Hermes turn incomplete")
-        return result["final_response"]
+            if not answer.strip():
+                raise RuntimeError("Hermes turn incomplete")
+            # Hermes may summarize after exhausting the per-turn tool budget.
+            return answer + "\nSTATE: CONTINUE"
+        return answer
 
 
 def advance(lane, task, grant, execute=run_agent):
@@ -85,6 +89,8 @@ def advance(lane, task, grant, execute=run_agent):
         current = lane.api(path)
         if current["status"] not in ("pending", "active") or not operations.matches(current, grant):
             raise RuntimeError("Task changed or withdrawn")
+        if operations.grant_for(lane, current) != grant:
+            raise RuntimeError("Owner direction changed during this turn")
         return lane.api(path, "PATCH", {"status": status, "result": result,
                                        "actor": "ralf", "reason": reason})
 
@@ -105,6 +111,10 @@ def advance(lane, task, grant, execute=run_agent):
     try:
         answer = execute(task, grant, folder, progress).strip()
         marker = re.search(r"(?im)^STATE:\s*(DONE|CONTINUE|ESCALATED)\s*\Z", answer)
+        if not marker and calls and answer:
+            # Preserve a partial summary without granting completion authority.
+            answer += "\nSTATE: CONTINUE"
+            marker = re.search(r"STATE: (CONTINUE)\Z", answer)
         if not marker or not answer[:marker.start()].strip():
             raise ValueError("Missing checkpoint")
         status = {"CONTINUE": "active", "DONE": "done", "ESCALATED": "escalated"}[marker[1].upper()]
@@ -130,12 +140,12 @@ def main():
     import lane
     with (PROFILE / "operations.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        for state in ("active", "pending"):
-            for task in operations.records(lane, state):
-                grant = operations.grant_for(lane, task)
-                if grant:
-                    advance(lane, task, grant)
-                    return
+        queue = [t for state in ("active", "pending") for t in operations.records(lane, state)]
+        for task in sorted(queue, key=lambda t: t.get("updated_at") or t.get("created_at") or ""):
+            grant = operations.grant_for(lane, task)
+            if grant:
+                advance(lane, task, grant)
+                return
 
 
 if __name__ == "__main__":
