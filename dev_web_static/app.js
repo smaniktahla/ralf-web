@@ -129,7 +129,7 @@ async function submit(pending) {
       body: JSON.stringify({ message_id: pending.message_id, message: pending.message }),
     });
     if (res.status === 409 && (await res.json()).error === "turn_in_progress") {
-      $("message").value = pending.message;
+      $("message").textContent = pending.message;
       finished = true;
       return;
     }
@@ -191,23 +191,32 @@ $("message").addEventListener("keydown", (event) => {
 });
 
 let shotRevision = 0;
+const editor = $("message");
 function clearShot() {
   shotRevision++;
+  $("preview").replaceChildren();
+  refreshPreview();
   $("preview").hidden = true;
-  $("shot").width = 0;
-  $("message").required = true;
   $("image-file").value = "";
 }
 
-async function attachShot(file) {
-  if (!file || submitting) return;
-  clearShot();
-  const revision = shotRevision;
+function refreshPreview() {
+  $("preview").hidden = !$("preview").childElementCount;
+  $("task-help").textContent = $("preview").hidden
+    ? "Shift+Enter for a new line" : "Only image descriptions are saved";
+}
+
+async function pasteImage(file) {
+  const item = document.createElement("div");
+  item.className = "shot";
+  item.textContent = "Loading…";
+  $("preview").append(item);
+  refreshPreview();
   try {
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) throw Error();
     const bitmap = await createImageBitmap(file);
-    if (revision !== shotRevision) { bitmap.close(); return; }
-    const canvas = $("shot");
+    if (!item.isConnected) { bitmap.close(); return; }
+    const canvas = document.createElement("canvas");
+    canvas.setAttribute("aria-label", file.name || "Pasted screenshot");
     const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
     canvas.width = Math.max(1, Math.round(bitmap.width * scale));
     canvas.height = Math.max(1, Math.round(bitmap.height * scale));
@@ -216,44 +225,85 @@ async function attachShot(file) {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     bitmap.close();
-    $("preview").hidden = false;
-    $("message").required = false;
-    status("");
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", "Remove screenshot");
+    remove.onclick = () => {
+      shotRevision++;
+      item.remove();
+      refreshPreview();
+      status("");
+      editor.focus();
+    };
+    item.replaceChildren(canvas, remove);
   } catch {
-    status("Choose a readable PNG, JPEG or WebP screenshot.");
+    item.remove();
+    refreshPreview();
+    status("Unable to read that screenshot. Try pasting a PNG or JPEG.");
   }
 }
 
+function insertImages(files) {
+  if (submitting) return;
+  for (const file of files) pasteImage(file);
+  editor.focus();
+}
+
+$("composer").onclick = e => {
+  if (!e.target.closest("button, input, #message")) editor.focus();
+};
 $("attach").onclick = () => $("image-file").click();
-$("image-file").onchange = e => attachShot(e.target.files[0]);
-$("remove-shot").onclick = clearShot;
-document.addEventListener("paste", event => {
-  if ($("chat").hidden) return;
-  const image = Array.from(event.clipboardData?.files || []).find(f => f.type.startsWith("image/"));
-  if (image) {
+$("image-file").onchange = e => {
+  insertImages(Array.from(e.target.files));
+  e.target.value = "";
+};
+editor.addEventListener("input", () => {
+  if (!editor.textContent) editor.replaceChildren();
+});
+$("composer").addEventListener("paste", event => {
+  const data = event.clipboardData;
+  if (!data) return;
+  const files = Array.from(data.files).filter(f => f.type.startsWith("image/"));
+  if (!files.length) {
+    for (const item of data.items) {
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+  }
+  if (files.length) {
     event.preventDefault();
-    attachShot(image);
+    insertImages(files);
   }
 });
 
 $("composer").addEventListener("submit", async (event) => {
   event.preventDefault();
-  let message = $("message").value;
-  const attached = !$("preview").hidden;
+  let message = editor.innerText;
+  const shots = Array.from($("preview").querySelectorAll("canvas"));
+  if (shots.length !== $("preview").childElementCount) return;
+  const attached = shots.length > 0;
   if (submitting || busy || waitingForReply || (!message.trim() && !attached)) return;
   submitting = true;
   const revision = shotRevision;
   $("send").disabled = true;
-  $("message").readOnly = true;
+  editor.contentEditable = "false";
+  $("attach").disabled = true;
   try {
     if (attached) {
-      status("Reading screenshot on AI2…");
-      const jpeg = $("shot").toDataURL("image/jpeg", 0.9).split(",")[1];
-      const res = await api("/api/screenshot", {method: "POST", body: JSON.stringify({jpeg})});
-      if (!res.ok) throw Error("Screenshot could not be read. Try a smaller crop.");
-      const {description} = await res.json();
-      if (revision !== shotRevision) return;
-      message += "\n\n[Screenshot evidence]\n" + description;
+      const descriptions = [];
+      for (const [index, canvas] of shots.entries()) {
+        status("Reading screenshot " + (index + 1) + " of " + shots.length + "…");
+        const jpeg = canvas.toDataURL("image/jpeg", 0.9).split(",")[1];
+        const res = await api("/api/screenshot", {method: "POST", body: JSON.stringify({jpeg})});
+        if (!res.ok) throw Error("Screenshot could not be read. Try a smaller crop.");
+        const {description} = await res.json();
+        if (revision !== shotRevision) return;
+        descriptions.push(description);
+      }
+      message += "\n\n[Screenshot evidence]\n" + descriptions.join("\n\n---\n\n");
     }
     if (new TextEncoder().encode(JSON.stringify({message})).length > 65000)
       throw Error("Message too long. Shorten the text or crop the image.");
@@ -261,7 +311,7 @@ $("composer").addEventListener("submit", async (event) => {
     const pending = { conversation, message_id: crypto.randomUUID(), message };
     localStorage.setItem(PENDING, JSON.stringify(pending));
     clearShot();
-    $("message").value = "";
+    $("message").textContent = "";
     status("");
     await submit(pending);
   } catch (error) {
@@ -269,7 +319,9 @@ $("composer").addEventListener("submit", async (event) => {
   } finally {
     submitting = false;
     $("send").disabled = busy || waitingForReply;
-    $("message").readOnly = false;
+    editor.contentEditable = "plaintext-only";
+    $("attach").disabled = false;
+    if (!$("chat").hidden && revision + 1 === shotRevision) editor.focus();
   }
 });
 
@@ -310,7 +362,7 @@ $("logout").addEventListener("click", () => briefAction(async () => {
   shown = null;
   $("log").replaceChildren();
   $("conversations").replaceChildren();
-  $("message").value = "";
+  $("message").textContent = "";
   localStorage.removeItem(PENDING);
   location.hash = "";
   showLogin();

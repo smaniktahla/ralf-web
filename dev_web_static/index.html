@@ -34,17 +34,18 @@
     <section>
       <ol id="log" aria-live="polite"></ol>
       <form id="composer">
-        <textarea id="message" rows="3" required aria-label="Message or task" placeholder="Ask a question or describe a task"></textarea>
-        <div id="preview" hidden>
-          <canvas id="shot" aria-label="Screenshot preview"></canvas>
-          <button type="button" id="remove-shot">Remove</button>
-        </div>
+        <div id="preview" aria-label="Pasted screenshots" hidden></div>
+        <div id="message" role="textbox" contenteditable="plaintext-only" aria-multiline="true"
+             aria-label="Message or task" aria-describedby="task-help"
+             data-placeholder="Message Ralf or paste a screenshot…"></div>
         <div class="compose-actions">
-          <input type="file" id="image-file" accept="image/png,image/jpeg,image/webp" hidden>
-          <button type="button" id="attach">Attach screenshot</button>
-          <button id="send">Send</button>
+          <input type="file" id="image-file" multiple accept="image/png,image/jpeg,image/webp" hidden>
+          <button type="button" id="attach" title="Add images" aria-label="Add images">+</button>
+          <small id="task-help">Shift+Enter for a new line</small>
+          <button id="send" aria-label="Send" title="Send (Enter)">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 16V4M4 10l6-6 6 6"/></svg>
+          </button>
         </div>
-        <small id="task-help">Paste a screenshot or attach one. Only its description is saved. Shift+Enter adds a line.</small>
       </form>
       <p id="status" role="status"></p>
     </section>
