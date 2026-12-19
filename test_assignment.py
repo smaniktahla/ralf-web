@@ -182,3 +182,15 @@ class AssignmentTests(unittest.TestCase):
             authorize.assert_not_called()
         for text in ["Don't resume 1013de45", "Example: continue 1013de45", "> Resume 1013de45"]:
             self.assertIsNone(operations.task_command(text, "1013de45"))
+
+    def test_review_keeps_safe_validation_active(self):
+        import ops_worker
+        plan = {"completed":"Configured", "blocked":"Maintenance", "next_step":"",
+                "decision":"ESCALATED", "safe_gap":"Check timer history"}
+        body = json.dumps({"choices":[{"message":{"content":json.dumps(plan)}}]})
+        with TemporaryDirectory() as folder, patch("urllib.request.urlopen",
+                return_value=io.BytesIO(body.encode())):
+            result = ops_worker.decide({"instructions":"Monitor", "result":{}},
+                                       {"direction":""}, folder, [{"report":"Configured"}])
+        self.assertEqual(result["decision"], "CONTINUE")
+        self.assertEqual(result["next_step"], "Check timer history")
