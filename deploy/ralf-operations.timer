@@ -1,0 +1,8 @@
+[Unit]
+Description=Pick up authorized Ralf operations and resume unfinished work
+[Timer]
+OnStartupSec=10s
+OnUnitInactiveSec=20s
+AccuracySec=2s
+[Install]
+WantedBy=timers.target

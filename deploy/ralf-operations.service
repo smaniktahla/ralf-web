@@ -1,0 +1,8 @@
+[Unit]
+Description=Ralf autonomous ATQ operations worker
+[Service]
+Type=oneshot
+WorkingDirectory=%h/ralf-web
+ExecStart=%h/hermes-agent/.venv/bin/python -B -u ops_worker.py
+TimeoutStartSec=25min
+UMask=0077

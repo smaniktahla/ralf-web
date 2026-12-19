@@ -94,26 +94,37 @@ button or Enter. A local model classifies only the current message. Questions,
 examples and drafts stay in chat. Explicit software jobs with an owner/repo
 slug can go to the engineering tools. The legacy prefix is optional.
 
-Investigations and other assignments need no repository. A direct request
-such as “Investigate unusual network traffic on the OPNsense router” creates
-a `ralf_operations` ATQ record and returns its ID. ATQ uses the existing
-human assignee convention with Ralf as context owner. No coding poller
-claims these records. Ralf examines available evidence during the chat turn.
-A pending record does not imply unattended follow-up or completion.
-Identical open requests reuse the same ID within the recent ATQ lookup window.
+## Autonomous operations
 
-On the authenticated orchestration worker, operations turns have native
-Hermes terminal, process, file and ATQ status tools. Terminal commands run
-as the AI2 service user with its existing SSH and sudo privileges. Treat
-owner login as shell access. The temporary profile is not a security sandbox.
-Hermes approval checks are requested with HERMES_EXEC_ASK. Settings and
-commands in the prompt alone cannot enforce read-only access. No public
-exposure. Ordinary discussion uses status tools only.
+Ralf Web admits operations directly to ATQ. No repository is required.
+The owner session writes a private authorization bound to the ATQ ID and
+exact task instructions in the Ralf profile. ATQ uses the human assignee
+convention and Ralf context owner. Unauthenticated queue metadata alone
+cannot authorize host access. Repository coding plans keep using the existing
+Ralf engineering scheduler, review and publication gates.
 
-Reference an operations ID or a unique initiative such as AIRD-11 to continue
-work or ask for results. The worker saves its latest report on the record
-and streams the answer in the same chat. An open task is not automatically
-marked complete by a model response.
+Install the two deploy/ralf-operations.* units in ~/.config/systemd/user,
+run systemctl --user daemon-reload and enable --now ralf-operations.timer.
+Use the existing lingering AI2 user and local Hermes installation. The timer
+checks for work without inference. It runs one bounded turn per activation.
+An exclusive lock prevents overlapping workers. Checkpoints and tool counts
+are stored in ATQ. Work products persist in the private operations/ID folder.
+The next activation picks up unfinished work even after a reboot or disconnect.
+A crash during a tool call can leave partial changes. Ralf must verify live state
+before continuing. Three consecutive failed turns or 24 turns without closure
+escalate for review. No commercial fallback is configured.
+
+Ralf uses Hermes terminal, process, file and search tools on AI2, including
+SSH, Git, gh and documentation through the terminal. Treat authenticated task
+assignment as shell access under the service account, including its sudo and
+SSH privileges. HERMES_EXEC_ASK requests approval checks. The temporary
+profile is not an OS security boundary. Keep this service private.
+
+Ask “Status 1013de45” for the current checkpoint without inference. A unique
+initiative reference also works. Give a follow-up with the ID to supply an
+owner decision on the same task. Completed records are not reopened.
+Inspect journalctl --user -u ralf-operations for local service failures.
+Stopping the timer pauses new activations without interrupting a running turn.
 
 ## Cockpit briefs
 

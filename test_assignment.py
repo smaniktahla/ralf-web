@@ -74,13 +74,49 @@ class AssignmentTests(unittest.TestCase):
         history.append({"role": "user", "content": "Discuss the router"})
         self.assertIsNone(intent.retry_brief(retry, history))
 
-    def test_direct_investigation(self):
-        existing = {"id":"1013de45", "instructions":"AIRD-11", "status":"pending"}
-        agent = Mock(return_value="Findings")
-        with patch("operations.lookup", return_value=existing), patch("operations.admit") as admit, \
-                patch("operations.save_report") as save:
-            turn = owner_turn(Mock(), Mock(), classify=lambda _: "ENGINEERING", investigate=agent)
-            self.assertIn("Findings", turn("Investigate 1013de45", []))
-            self.assertIn("AIRD-11", agent.call_args.args[0])
-            save.assert_called_once_with(None,"1013de45","Findings")
-            admit.assert_not_called()
+    def test_direct_admission_and_resume(self):
+        import operations
+        import ops_worker
+        from copy import deepcopy
+        with TemporaryDirectory() as root:
+            tasks = {}
+            def api(path, method="GET", data=None):
+                if method == "POST":
+                    self.assertFalse(tasks)
+                    tasks["1013de45"] = dict(data, id="1013de45")
+                    return deepcopy(tasks["1013de45"])
+                if path.startswith("?"):
+                    return {"tasks": [deepcopy(t) for t in tasks.values()
+                                      if "status=" + t["status"] + "&" in path]}
+                task = tasks[path[1:]]
+                if method == "PATCH":
+                    task.update(deepcopy(data))
+                return deepcopy(task)
+            lane = SimpleNamespace(PROFILE=Path(root), ASSIGNEE="human", api=api)
+            classify = Mock(return_value="TASK")
+            turn = owner_turn(Mock(), Mock(), classify=classify, lane=lane, durable=True)
+            self.assertIn("1013de45", turn("Investigate AIRD-11", []))
+            task = tasks["1013de45"]
+            grant = operations.grant_for(lane, task)
+            self.assertIsNotNone(grant)
+            self.assertFalse(operations.matches(dict(task, instructions="changed"), grant))
+            self.assertFalse(operations.matches(dict(task, assigned_to="claude"), grant))
+            def run(task, grant, folder, tick):
+                tick("1", "terminal", {}, "private output")
+                return "verified\nSTATE: " + ("CONTINUE" if task["result"]["attempts"] == 1 else "DONE")
+            ops_worker.advance(lane, deepcopy(task), grant, run)
+            self.assertEqual(task["status"], "active")
+            self.assertNotIn("private output", str(task))
+            self.assertIn("active", turn("What is the status of AIRD-11?", []))
+            classify.assert_called_once()
+            ops_worker.advance(lane, deepcopy(task), grant, run)
+            self.assertEqual(task["status"], "done")
+            self.assertEqual(len(task["result"]["checkpoints"]), 2)
+            self.assertIn("done", turn("Continue 1013de45", []))
+            self.assertEqual(len(tasks), 1)
+            task["status"] = "active"
+            for _ in range(3):
+                ops_worker.advance(lane, deepcopy(task), grant, lambda *args: "Unverified\nSTATE: DONE")
+            self.assertEqual(task["status"], "escalated")
+            self.assertIn("pending", turn("Resume 1013de45 after reviewing the evidence", []))
+            self.assertNotEqual(operations.grant_for(lane, task)["revision"], grant["revision"])

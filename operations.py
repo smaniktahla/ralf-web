@@ -2,6 +2,10 @@
 import fcntl
 import hashlib
 import re
+import json
+import os
+import tempfile
+import uuid
 
 KIND = "ralf_operations"
 
@@ -60,10 +64,51 @@ def lookup(lane, message, history):
     return matches[0] if matches else None
 
 
-def save_report(lane, task_id, answer):
-    task = lane.api("/" + task_id)
-    if task.get("type") != KIND or task["context"].get("source") != "ralf-web":
-        raise ValueError("Unexpected task")
-    result = dict(task.get("result") or {})
-    result["latest_report"] = answer
-    lane.api("/" + task_id, "PATCH", {"actor": "ralf", "result": result})
+def grant_path(lane, key):
+    if not re.fullmatch("[0-9a-f]{8}", key):
+        raise ValueError("Invalid ATQ ID")
+    return lane.PROFILE / "operations" / (key + ".json")
+
+
+def matches(task, grant):
+    return (task["id"] == grant["id"] and task.get("type") == KIND
+            and task.get("created_by") == "ralf" and task.get("assigned_to") == "human"
+            and task["context"].get("source") == "ralf-web"
+            and task["context"].get("owner") == "Ralf"
+            and hashlib.sha256(task["instructions"].encode()).hexdigest() == grant["digest"])
+
+
+def grant_for(lane, task):
+    try:
+        grant = json.loads(grant_path(lane, task["id"]).read_text())
+    except FileNotFoundError:
+        return None
+    return grant if matches(task, grant) else None
+
+
+def authorize(lane, key, original, direction=""):
+    """Bind private owner authority to exact instructions, never just queue metadata."""
+    path = grant_path(lane, key)
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    task = lane.api("/" + key)
+    grant = {"id": key, "digest": hashlib.sha256(original.strip().encode()).hexdigest(),
+             "direction": direction, "revision": uuid.uuid4().hex}
+    if not matches(task, grant):
+        raise ValueError("ATQ instructions changed")
+    if path.exists() and not grant_for(lane, task):
+        raise ValueError("Grant mismatch")
+    if path.exists() and not direction:
+        return
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as stream:
+        json.dump(grant, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(stream.name, path)
+
+
+def summary(task):
+    result = task.get("result") or {}
+    latest = result.get("latest_report") or result.get("initial_assessment") or "Awaiting first checkpoint."
+    return (f"ATQ {task['id']} · {task['status']} · Ralf operations\n\n"
+            f"{task['context'].get('title', '')}\n"
+            f"Turns: {result.get('attempts', 0)} · Tool calls: {result.get('tool_count', 0)}\n\n{latest}")
