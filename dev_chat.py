@@ -240,7 +240,7 @@ def run_worker(model, port):
     if plugin_path:
         from tools.registry import registry
 
-        register_orchestration(Path(plugin_path), registry.register)
+        lane = register_orchestration(Path(plugin_path), registry.register)
         read = chat_turn(
             AIAgent, model,
             identity + "\nThis browser turn can verify GitHub and ATQ state with ralf_status. "
