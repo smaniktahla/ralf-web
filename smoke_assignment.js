@@ -14,6 +14,10 @@ const path = require("node:path");
       if (!url.startsWith("/api/")) {
         return route.fulfill({ path: path.join(__dirname, "dev_web_static", url === "/" ? "index.html" : url) });
       }
+      if (url === "/api/screenshot") {
+        assert(request.postDataJSON().jpeg.startsWith("/9j/"));
+        return route.fulfill({json:{description:"Status: inactive"}});
+      }
       if (url.endsWith("/messages")) messages.push(request.postDataJSON().message);
       return route.fulfill({ json: { conversations: [], id: "test", turns: [] } });
     });
@@ -32,6 +36,23 @@ const path = require("node:path");
       assert.equal(messages.shift(), expected);
       assert.equal(messages.length, 0);
     }
+    const paste = () => page.evaluate(async () => {
+      const canvas = document.createElement("canvas");
+      const blob = await new Promise(resolve => canvas.toBlob(resolve));
+      const data = new DataTransfer();
+      data.items.add(new File([blob], "screen.png", {type: "image/png"}));
+      document.querySelector("#message").dispatchEvent(new ClipboardEvent("paste",
+        {clipboardData: data, bubbles:true, cancelable:true}));
+    });
+    await paste();
+    await page.click("#remove-shot");
+    assert(await page.isHidden("#preview"));
+    await paste();
+    await page.waitForSelector("#preview");
+    await page.click("#send");
+    await page.waitForSelector("#preview", {state:"hidden"});
+    await page.waitForFunction(() => !document.querySelector("#send").disabled);
+    assert.equal(messages.shift(), "\n\n[Screenshot evidence]\nStatus: inactive");
     assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   } finally {
     await browser.close();

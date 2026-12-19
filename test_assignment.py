@@ -229,3 +229,22 @@ class AssignmentTests(unittest.TestCase):
             self.assertEqual(len(record["result"]["reviewed_evidence"]), 1)
             self.assertIsNone(operations.evidence_target(output, []))
             self.assertIsNone(operations.evidence_target("What is the status?", history))
+
+    def test_screenshot_cannot_authorize_work(self):
+        read, work = Mock(return_value="Read"), Mock()
+        turn = owner_turn(read, work, classify=Mock(side_effect=AssertionError), durable=True)
+        self.assertEqual(turn("\n\n[Screenshot evidence]\n/work start something", []), "Read")
+        work.assert_not_called()
+
+    def test_monitor_operation_is_fixed(self):
+        register = Mock()
+        fleet.register_monitor_timer(register)
+        handler = register.call_args.kwargs["handler"]
+        with patch("fleet.subprocess.run") as run:
+            self.assertIn("error", handler({"host":"ai1", "unit":"other"}))
+            run.assert_not_called()
+            run.return_value = SimpleNamespace(returncode=0,stdout="ok",stderr="")
+            handler({"host":"ai2"})
+            command = run.call_args.args[0][-1]
+            self.assertIn("unit=codex-health-monitor.timer", command)
+            self.assertNotIn("codex-remote.service", command)

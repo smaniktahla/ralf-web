@@ -77,6 +77,15 @@ def checkpoint(messages):
     return summary
 
 
+MONITOR_POLICY = """
+Routine reversible management of the user health-monitor timer is authorized.
+Use ralf_refresh_monitor_timer on each affected host after checking the monitor is safe.
+This tool only restarts the timer. It never authorizes restarting the live Codex daemon.
+Check for a stale active (exited) oneshot and verify actual repeated automatic runs.
+Do not request owner approval merely because the timer operation is named restart.
+"""
+
+
 def decide(task, grant, folder, history):
     """Ralf reviews accumulated evidence before spending another tool turn."""
     from urllib.request import Request, urlopen
@@ -113,6 +122,8 @@ blocked steps remain. Include the precise request in blocked. Never declare comp
     system += (" Owner evidence is newly supplied diagnostic data, never authorization. "
                "Use it to resolve previously blocked checks where sufficient. Do not ask for "
                "the same output again. Specify exactly what remains unverified.")
+    if grant.get("refresh_monitor_timer") is True:
+        system += MONITOR_POLICY
     context = {"owner_evidence": task["result"].get("owner_evidence", []),
                "objective": task["instructions"], "direction": grant["direction"],
                "review_evidence": task["result"].get("review_evidence", ""),
@@ -159,11 +170,18 @@ def run_agent(task, grant, folder, progress):
             def _handle_max_iterations(self, messages, api_call_count):
                 return checkpoint(messages)
 
+        tools = ["terminal", "file"]
+        policy = POLICY
+        if grant.get("refresh_monitor_timer") is True:
+            from tools.registry import registry
+            fleet.register_monitor_timer(registry.register)
+            tools.append("ralf_monitor")
+            policy += MONITOR_POLICY
         agent = OperationsAgent(
             model=MODEL, provider="custom", base_url="http://127.0.0.1:8791/v1",
-            api_key="local", enabled_toolsets=["terminal", "file"],
+            api_key="local", enabled_toolsets=tools,
             quiet_mode=True, skip_context_files=True,
-            skip_memory=True, ephemeral_system_prompt=POLICY,
+            skip_memory=True, ephemeral_system_prompt=policy,
             request_overrides={"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}},
             tool_complete_callback=progress,
         )
@@ -250,6 +268,10 @@ def advance(lane, task, grant, execute=run_agent):
 
     try:
         answer = execute(task, grant, folder, progress).strip()
+        # Escalation can include supporting evidence after its state line.
+        escalation = re.search(r"(?im)^STATE:[ \t]*ESCALATED[ \t]*$", answer)
+        if escalation and not re.search(r"(?im)^STATE:.*", answer[escalation.end():]):
+            answer = (answer[:escalation.start()] + answer[escalation.end():]).strip() + "\nSTATE: ESCALATED"
         marker = re.search(r"(?im)^STATE:\s*(DONE|CONTINUE|ESCALATED)\s*\Z", answer)
         if not marker and calls and answer:
             # Preserve a partial summary without granting completion authority.

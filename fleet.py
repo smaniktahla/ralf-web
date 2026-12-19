@@ -63,3 +63,33 @@ def collect(message):
     with ThreadPoolExecutor(max_workers=5) as pool:
         results = [pool.submit(diagnose, h, c) for h in hosts for c in checks]
         return "\n".join(f.result() for f in results)
+
+
+def register_monitor_timer(register):
+    """Expose only the reversible user timer operation, never a service restart."""
+    def restart(args, **kwargs):
+        host = args.get("host")
+        if host not in ("ai1", "ai2") or set(args) != {"host"}:
+            return json.dumps({"error": "Expected ai1 or ai2 only."})
+        command = """set -eu
+unit=codex-health-monitor.timer
+test "$(systemctl --user show "$unit" -p Triggers --value)" = codex-health-monitor.service
+test "$(systemctl --user show codex-health-monitor.service -p RemainAfterExit --value)" = no
+systemctl --user is-enabled --quiet "$unit"
+systemctl --user restart "$unit"
+systemctl --user show "$unit" -p ActiveState -p SubState -p LastTriggerUSec -p NextElapseUSecMonotonic"""
+        try:
+            result = subprocess.run(
+                ["/usr/bin/ssh", "-nT", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
+                 "-oForwardAgent=no", "-oClearAllForwardings=yes", "-oConnectTimeout=5",
+                 HOSTS[host], command], capture_output=True, text=True, timeout=30)
+            return json.dumps({"host": host, "exit_code": result.returncode,
+                               "output": result.stdout, "error": result.stderr[:400]})
+        except (OSError, subprocess.TimeoutExpired):
+            return json.dumps({"error": "Timer state uncertain. Verify before retrying."})
+
+    name = "ralf_refresh_monitor_timer"
+    register(name=name, toolset="ralf_monitor", handler=restart, schema={
+        "name": name, "description": "Restart only the enabled user codex-health-monitor.timer after verifying its target. Does not restart the Codex daemon. Check service state and repeated timestamps separately.",
+        "parameters": {"type": "object", "properties": {"host": {"type":"string","enum":["ai1","ai2"]}},
+                       "required":["host"], "additionalProperties":False}})

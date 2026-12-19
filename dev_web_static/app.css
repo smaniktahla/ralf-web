@@ -37,3 +37,6 @@ section { display: flex; flex-direction: column; padding: .8rem; min-height: 0; 
   nav { border-right: 0; border-bottom: 1px solid #ddd; max-height: 7rem; }
   nav ul { margin: .3rem 0 0; }
 }
+.compose-actions, #preview { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+#shot { max-width: 72%; max-height: 16vh; object-fit: contain; border: 1px solid #cbd2dd; }
+#attach, #remove-shot { font: inherit; padding: .4rem .65rem; border: 1px solid #cbd2dd; background: white; color: #254980; border-radius: .45rem; cursor: pointer; }

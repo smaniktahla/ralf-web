@@ -326,6 +326,16 @@ def web_app(store, relay, verify_session, login, *, logout=None, origin=None, br
         principal = verify_session(environ)
         if not isinstance(principal, str) or not principal.strip():
             return reply(start_response, HTTPStatus.UNAUTHORIZED)
+        if (method, path) == ("POST", "/api/screenshot"):
+            import screenshot
+            try:
+                body = read_object(environ, limit=6 * 1024 * 1024)
+                text = screenshot.describe(body.get("jpeg"))
+            except ValueError:
+                return reply(start_response, HTTPStatus.BAD_REQUEST)
+            except (OSError, RuntimeError, LookupError, ImportError, TypeError, AttributeError):
+                return reply(start_response, HTTPStatus.BAD_GATEWAY)
+            return reply(start_response, HTTPStatus.OK, {"description": text})
         if (method, path) == ("POST", "/api/logout") and logout:
             logout(environ)
             return reply(start_response, HTTPStatus.OK, {}, [cookie("", clear=True)])

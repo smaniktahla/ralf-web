@@ -23,6 +23,7 @@ async function api(path, options = {}) {
 }
 
 function showLogin() {
+  clearShot();
   resetBriefs();
   $("chat").hidden = true;
   $("briefs").hidden = true;
@@ -78,6 +79,7 @@ let openSeq = 0;
 let shown = null;
 
 async function open(id) {
+  if (current !== id) clearShot();
   // Only the latest open() may render, so the transcript always matches `current`.
   const seq = ++openSeq;
   current = id;
@@ -188,20 +190,86 @@ $("message").addEventListener("keydown", (event) => {
   if (!event.repeat) $("composer").requestSubmit();
 });
 
+let shotRevision = 0;
+function clearShot() {
+  shotRevision++;
+  $("preview").hidden = true;
+  $("shot").width = 0;
+  $("message").required = true;
+  $("image-file").value = "";
+}
+
+async function attachShot(file) {
+  if (!file || submitting) return;
+  clearShot();
+  const revision = shotRevision;
+  try {
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) throw Error();
+    const bitmap = await createImageBitmap(file);
+    if (revision !== shotRevision) { bitmap.close(); return; }
+    const canvas = $("shot");
+    const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    $("preview").hidden = false;
+    $("message").required = false;
+    status("");
+  } catch {
+    status("Choose a readable PNG, JPEG or WebP screenshot.");
+  }
+}
+
+$("attach").onclick = () => $("image-file").click();
+$("image-file").onchange = e => attachShot(e.target.files[0]);
+$("remove-shot").onclick = clearShot;
+document.addEventListener("paste", event => {
+  if ($("chat").hidden) return;
+  const image = Array.from(event.clipboardData?.files || []).find(f => f.type.startsWith("image/"));
+  if (image) {
+    event.preventDefault();
+    attachShot(image);
+  }
+});
+
 $("composer").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const message = $("message").value;
-  if (submitting || busy || waitingForReply || !message.trim()) return;
+  let message = $("message").value;
+  const attached = !$("preview").hidden;
+  if (submitting || busy || waitingForReply || (!message.trim() && !attached)) return;
   submitting = true;
+  const revision = shotRevision;
+  $("send").disabled = true;
+  $("message").readOnly = true;
   try {
+    if (attached) {
+      status("Reading screenshot on AI2…");
+      const jpeg = $("shot").toDataURL("image/jpeg", 0.9).split(",")[1];
+      const res = await api("/api/screenshot", {method: "POST", body: JSON.stringify({jpeg})});
+      if (!res.ok) throw Error("Screenshot could not be read. Try a smaller crop.");
+      const {description} = await res.json();
+      if (revision !== shotRevision) return;
+      message += "\n\n[Screenshot evidence]\n" + description;
+    }
+    if (new TextEncoder().encode(JSON.stringify({message})).length > 65000)
+      throw Error("Message too long. Shorten the text or crop the image.");
     const conversation = current || (await newConversation());
     const pending = { conversation, message_id: crypto.randomUUID(), message };
-    // Saved before sending so a refresh can resubmit the same ID without a second model call.
     localStorage.setItem(PENDING, JSON.stringify(pending));
+    clearShot();
     $("message").value = "";
+    status("");
     await submit(pending);
+  } catch (error) {
+    status(error.message);
   } finally {
     submitting = false;
+    $("send").disabled = busy || waitingForReply;
+    $("message").readOnly = false;
   }
 });
 

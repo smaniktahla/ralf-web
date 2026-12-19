@@ -35,8 +35,16 @@
       <ol id="log" aria-live="polite"></ol>
       <form id="composer">
         <textarea id="message" rows="3" required aria-label="Message or task" placeholder="Ask a question or describe a task"></textarea>
-        <button id="send">Send</button>
-        <small id="task-help">Ask a question or assign work directly. Shift+Enter adds a line.</small>
+        <div id="preview" hidden>
+          <canvas id="shot" aria-label="Screenshot preview"></canvas>
+          <button type="button" id="remove-shot">Remove</button>
+        </div>
+        <div class="compose-actions">
+          <input type="file" id="image-file" accept="image/png,image/jpeg,image/webp" hidden>
+          <button type="button" id="attach">Attach screenshot</button>
+          <button id="send">Send</button>
+        </div>
+        <small id="task-help">Paste a screenshot or attach one. Only its description is saved. Shift+Enter adds a line.</small>
       </form>
       <p id="status" role="status"></p>
     </section>

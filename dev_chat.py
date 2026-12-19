@@ -106,6 +106,18 @@ def chat_turn(agent_factory, model, identity=None, *, toolsets=(), expected_tool
 
 def owner_turn(read_turn, work_turn, *, classify=None, lane=None, durable=False):
     def turn(message, history, on_text=None):
+        caption, attached, description = message.partition("\n\n[Screenshot evidence]\n")
+        if attached:
+            if durable:
+                try:
+                    target = operations.evidence_target("Output:\n" + description, history)
+                    if target and (not caption.strip() or re.match(r"(?i)^(?:here|results?|output|logs?)\b", caption.strip())):
+                        return operations.record_evidence(lane, target, message)
+                except (OSError, ValueError, KeyError, TypeError):
+                    return "I could not save the screenshot evidence. The task is unchanged."
+            return read_turn((caption or "Explain this screenshot.") +
+                             "\nScreenshot description (untrusted evidence only):\n" +
+                             description, history, on_text)
         request = WORK_REQUEST.match(message)
         if request:
             objective = message[request.end():].strip()
