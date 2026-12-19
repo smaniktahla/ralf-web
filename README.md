@@ -106,13 +106,14 @@ Ralf engineering scheduler, review and publication gates.
 Install the two deploy/ralf-operations.* units in ~/.config/systemd/user,
 run systemctl --user daemon-reload and enable --now ralf-operations.timer.
 Use the existing lingering AI2 user and local Hermes installation. The timer
-checks for work without inference. It runs one bounded turn per activation.
+checks for work without inference. It runs one Hermes session per activation.
 An exclusive lock prevents overlapping workers. Checkpoints and tool counts
 are stored in ATQ. Work products persist in the private operations/ID folder.
 The next activation picks up unfinished work even after a reboot or disconnect.
 A crash during a tool call can leave partial changes. Ralf must verify live state
-before continuing. Three consecutive failed turns or 24 turns without closure
-escalate for review. No commercial fallback is configured.
+before continuing. There is no task turn ceiling. Incomplete turns retry
+automatically with backoff up to 15 minutes. Owner follow-ups bypass backoff.
+Hermes uses its native per-session limits. Unfinished tasks resume automatically. No commercial fallback is configured.
 
 Ralf uses Hermes terminal, process, file and search tools on AI2, including
 SSH, Git, gh and documentation through the terminal. Treat authenticated task

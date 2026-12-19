@@ -1,4 +1,4 @@
-"""Persistent ATQ consumer. Each activation runs one bounded Ralf turn."""
+"""Persistent ATQ consumer. Resume authorized work until completion or a real escalation."""
 import fcntl
 import json
 import os
@@ -26,9 +26,8 @@ Your terminal runs on AI2. For other hosts use HOME=/home/salil ssh -oBatchMode=
     sorted(set(fleet.HOSTS.values()))) + """.
 Use terminal for git, /home/salil/bin/gh, local docs or HTTP lookups as authorized. Use the private
 task directory for durable evidence, runbook and work products. Never store secrets.
-Keep each tool call SHORT. Limit output at source to 1500 characters per command.
-Avoid long shell heredocs. Build files in small pieces via file tools.
-Take one meaningful step per turn with up to 5 tool calls. Reinspect live state
+Choose the tools, output sizes and number of steps needed. Carry related actions
+through validation without waiting for another activation. Reinspect live state
 before resuming an interrupted change. Do not repeat successful work.
 End your response with exactly one of these lines after a concise factual checkpoint:
 STATE: CONTINUE
@@ -105,7 +104,8 @@ decision must be CONTINUE for one specific actionable safe step or ESCALATED whe
 blocked steps remain. Include the precise request in blocked. Never declare completion here."""
     context = {"objective": task["instructions"], "direction": grant["direction"],
                "files": files, "previous_plan": task["result"].get("plan"),
-               "history": [x["report"][:1100] for x in history[-28:]],
+               "history": [x["report"][:1100] for x in history[-8:]],
+               "priority": "Newer verified outcomes supersede old plans. Skip steps already completed.",
                "latest": history[-1]["report"][-2500:]}
     body = {"model": MODEL, "temperature": 0, "max_tokens": 1500,
             "response_format": {"type": "json_object"},
@@ -145,7 +145,7 @@ def run_agent(task, grant, folder, progress):
         agent = OperationsAgent(
             model=MODEL, provider="custom", base_url="http://127.0.0.1:8791/v1",
             api_key="local", enabled_toolsets=["terminal", "file"],
-            max_iterations=6, max_tokens=2500, quiet_mode=True, skip_context_files=True,
+            quiet_mode=True, skip_context_files=True,
             skip_memory=True, ephemeral_system_prompt=POLICY,
             request_overrides={"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}},
             tool_complete_callback=progress,
@@ -153,7 +153,7 @@ def run_agent(task, grant, folder, progress):
         if not {"terminal", "read_file", "write_file"} <= set(agent.valid_tool_names):
             raise RuntimeError("Required Hermes operations tools unavailable")
         context = (history[-1]["report"][-2500:] if history else str(previous)[:3000])
-        focus = (f"Your durable plan: {plan}\nExecute ONLY the following step now: "
+        focus = (f"Your durable plan: {plan}\nStart with this step and continue through remaining authorized work: "
                  f"{plan['next_step']}. Start with that action. Do not restart inventory."
                  if plan else "Begin the first safe step.")
         prompt = (f"Task {task['id']}. Private work folder {folder}.\n"
@@ -196,10 +196,7 @@ def advance(lane, task, grant, execute=run_agent):
         return lane.api(path, "PATCH", {"status": status, "result": result,
                                        "actor": "ralf", "reason": reason})
 
-    if attempts >= 24:
-        last = result.get("latest_report", "")
-        result["latest_report"] = f"Local turn limit reached after {attempts} turns. Last checkpoint:\n{last}"
-        return update("escalated", result["latest_report"])
+    result.pop("retry_at", None)
     result["total_turns"] = result.get("total_turns", len(result.get("checkpoints", []))) + 1
     result["attempts"] = attempts + 1
     task = update("active", "Ralf running local Hermes turn")
@@ -243,10 +240,11 @@ def advance(lane, task, grant, execute=run_agent):
         result["failures"] = 0
     except Exception as exc:
         result["failures"] = result.get("failures", 0) + 1
-        status = "escalated" if result["failures"] >= 3 else "active"
+        status = "active"
+        delay = min(900, 20 * 2 ** min(result["failures"] - 1, 6))
+        result["retry_at"] = int(time.time()) + delay
         report = (f"Local Hermes turn incomplete ({type(exc).__name__}). "
-                  "Verify live state before retrying. " +
-                  ("Three failed turns require runtime review." if status == "escalated" else "Retry scheduled."))
+                  f"Retry scheduled in {delay}s. Verify live state before retrying.")
     result["latest_report"] = report
     result.setdefault("checkpoints", []).append({"turn": attempts + 1, "tools": calls, "verified_reads_or_commands": len(validated), "report": report})
     print(key, status, "turn", attempts + 1, flush=True)
@@ -262,6 +260,10 @@ def main():
         queue = [t for state in ("active", "pending") for t in operations.records(lane, state)]
         for task in sorted(queue, key=lambda t: t.get("updated_at") or t.get("created_at") or ""):
             grant = operations.grant_for(lane, task)
+            result = task.get("result") or {}
+            if (grant and result.get("grant") == grant["revision"]
+                    and result.get("retry_at", 0) > time.time()):
+                continue
             if grant:
                 advance(lane, task, grant)
                 return

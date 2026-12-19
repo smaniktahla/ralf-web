@@ -117,7 +117,12 @@ class AssignmentTests(unittest.TestCase):
             task["status"] = "active"
             for _ in range(3):
                 ops_worker.advance(lane, deepcopy(task), grant, lambda *args: "Unverified\nSTATE: DONE")
+            self.assertEqual(task["status"], "active")
+            self.assertEqual(task["result"]["failures"], 3)
+            self.assertIn("retry_at", task["result"])
+            ops_worker.advance(lane, deepcopy(task), grant, lambda *args: "Maintenance window needed\nSTATE: ESCALATED")
             self.assertEqual(task["status"], "escalated")
+            self.assertNotIn("retry_at", task["result"])
             self.assertIn("pending", turn("Resume 1013de45 after reviewing the evidence", []))
             self.assertNotEqual(operations.grant_for(lane, task)["revision"], grant["revision"])
 
@@ -133,19 +138,19 @@ class AssignmentTests(unittest.TestCase):
             self.assertIn(b"verified",req.data)
             self.assertLess(len(req.data),3000)
 
-    def test_limit_preserves_count_and_last_checkpoint(self):
+    def test_task_continues_past_previous_limit(self):
         import ops_worker
         with TemporaryDirectory() as root, patch("operations.matches", return_value=True), \
                 patch("operations.grant_for", return_value={"revision": "same"}):
             task = {"id": "1013de45", "status": "active",
                     "result": {"attempts": 24, "grant": "same", "latest_report": "Evidence saved"}}
             lane = SimpleNamespace(PROFILE=Path(root), api=Mock(return_value=task))
-            execute = Mock()
+            execute = Mock(return_value="Evidence saved\nSTATE: CONTINUE")
             ops_worker.advance(lane, task, {"revision": "same"}, execute)
-            execute.assert_not_called()
+            execute.assert_called_once()
             update = lane.api.call_args.args[2]
-            self.assertEqual(update["status"], "escalated")
-            self.assertEqual(update["result"]["attempts"], 24)
+            self.assertEqual(update["status"], "active")
+            self.assertEqual(update["result"]["attempts"], 25)
             self.assertIn("Evidence saved", update["result"]["latest_report"])
 
     def test_planner_can_stop_without_executing_more_tools(self):
