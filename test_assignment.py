@@ -248,3 +248,20 @@ class AssignmentTests(unittest.TestCase):
             command = run.call_args.args[0][-1]
             self.assertIn("unit=codex-health-monitor.timer", command)
             self.assertNotIn("codex-remote.service", command)
+
+    def test_owner_followup_preserves_only_previously_granted_timer_access(self):
+        import operations
+        task = {"id":"1013de45", "instructions":"monitor", "assigned_to":"human",
+                "type":operations.KIND, "created_by":"ralf",
+                "context":{"source":"ralf-web","owner":"Ralf"}}
+        with TemporaryDirectory() as root:
+            lane = SimpleNamespace(PROFILE=Path(root), api=Mock(return_value=task))
+            operations.authorize(lane, task["id"], "monitor", "refresh_monitor_timer")
+            grant = operations.grant_for(lane, task)
+            self.assertNotIn("refresh_monitor_timer", grant)
+            grant["refresh_monitor_timer"] = True
+            operations.grant_path(lane, task["id"]).write_text(json.dumps(grant))
+            operations.authorize(lane, task["id"], "monitor", "continue")
+            updated = operations.grant_for(lane, task)
+            self.assertTrue(updated["refresh_monitor_timer"])
+            self.assertNotEqual(grant["revision"], updated["revision"])

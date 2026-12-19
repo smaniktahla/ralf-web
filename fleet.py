@@ -84,7 +84,8 @@ if [ "$(systemctl --user show "$service" -p SubState --value)" = exited ]; then
     systemctl --user stop "$service"
 fi
 systemctl --user restart "$unit"
-systemctl --user show "$unit" -p ActiveState -p SubState -p LastTriggerUSec -p NextElapseUSecMonotonic"""
+systemctl --user show "$unit" -p ActiveState -p SubState -p LastTriggerUSec -p NextElapseUSecRealtime -p NextElapseUSecMonotonic -p TimersCalendar
+systemctl --user show "$service" -p SubState -p ExecMainStartTimestamp -p Result"""
         try:
             result = subprocess.run(
                 ["/usr/bin/ssh", "-nT", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",

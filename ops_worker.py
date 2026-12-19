@@ -82,6 +82,9 @@ Routine reversible management of the user health-monitor timer is authorized.
 Use ralf_refresh_monitor_timer on each affected host after checking the monitor is safe.
 The updated tool clears stale exited monitor state before rearming the timer. If infinity persisted after a prior restart, retry with this updated tool. It never authorizes restarting the live Codex daemon.
 Check for a stale active (exited) oneshot and verify actual repeated automatic runs.
+OnCalendar uses NextElapseUSecRealtime. An infinite monotonic deadline is normal for
+calendar-only schedules. Check journal service executions across distinct cycles.
+If the prior worker lacked the current tool, that is not evidence of a systemd defect.
 Do not request owner approval merely because the timer operation is named restart.
 """
 

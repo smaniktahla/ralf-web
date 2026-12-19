@@ -95,9 +95,12 @@ def authorize(lane, key, original, direction=""):
              "direction": direction, "revision": uuid.uuid4().hex}
     if not matches(task, grant):
         raise ValueError("ATQ instructions changed")
-    if path.exists() and not grant_for(lane, task):
+    previous = grant_for(lane, task)
+    if path.exists() and not previous:
         raise ValueError("Grant mismatch")
-    if path.exists() and not direction:
+    if previous and previous.get("refresh_monitor_timer") is True:
+        grant["refresh_monitor_timer"] = True
+    if previous and not direction:
         return
     with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as stream:
         json.dump(grant, stream)
