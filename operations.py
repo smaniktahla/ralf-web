@@ -111,6 +111,8 @@ def summary(task):
     latest = result.get("latest_report") or "Awaiting first checkpoint."
     if task["status"] == "active" and result.get("last_tool"):
         latest = f"Last tool: {result['last_tool']}\n\n{latest}"
+    if task["status"] == "active" and result.get("plan"):
+        latest = f"Current step: {result['plan']['next_step']}\n\n{latest}"
     return (f"ATQ {task['id']} · {task['status']} · Ralf operations\n\n"
             f"{task['context'].get('title', '')}\n"
             f"Turns: {result.get('attempts', 0)} · Tool calls: {result.get('tool_count', 0)}\n\n{latest}")

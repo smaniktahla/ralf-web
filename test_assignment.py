@@ -132,3 +132,29 @@ class AssignmentTests(unittest.TestCase):
             self.assertIn("127.0.0.1",req.full_url)
             self.assertIn(b"verified",req.data)
             self.assertLess(len(req.data),3000)
+
+    def test_limit_preserves_count_and_last_checkpoint(self):
+        import ops_worker
+        with TemporaryDirectory() as root, patch("operations.matches", return_value=True), \
+                patch("operations.grant_for", return_value={"revision": "same"}):
+            task = {"id": "1013de45", "status": "active",
+                    "result": {"attempts": 24, "grant": "same", "latest_report": "Evidence saved"}}
+            lane = SimpleNamespace(PROFILE=Path(root), api=Mock(return_value=task))
+            execute = Mock()
+            ops_worker.advance(lane, task, {"revision": "same"}, execute)
+            execute.assert_not_called()
+            update = lane.api.call_args.args[2]
+            self.assertEqual(update["status"], "escalated")
+            self.assertEqual(update["result"]["attempts"], 24)
+            self.assertIn("Evidence saved", update["result"]["latest_report"])
+
+    def test_planner_can_stop_without_executing_more_tools(self):
+        import ops_worker
+        with TemporaryDirectory() as root, patch("ops_worker.decide") as decide:
+            decide.return_value = {"decision": "ESCALATED", "completed": "Verified",
+                                   "blocked": "Schedule maintenance", "next_step": ""}
+            task = {"result": {"checkpoints": [{"report": "Checks passed"}]}}
+            with patch.dict("os.environ"):
+                answer = ops_worker.run_agent(task, {}, Path(root), Mock())
+            self.assertIn("Schedule maintenance", answer)
+            self.assertTrue(answer.endswith("STATE: ESCALATED"))
