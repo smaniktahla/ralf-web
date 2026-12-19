@@ -153,15 +153,23 @@ class AssignmentTests(unittest.TestCase):
             self.assertEqual(update["result"]["attempts"], 25)
             self.assertIn("Evidence saved", update["result"]["latest_report"])
 
-    def test_planner_can_stop_without_executing_more_tools(self):
-        import ops_worker
-        with TemporaryDirectory() as root, patch("ops_worker.decide") as decide:
-            decide.return_value = {"decision": "ESCALATED", "completed": "Verified",
-                                   "blocked": "Schedule maintenance", "next_step": ""}
-            task = {"result": {"checkpoints": [{"report": "Checks passed"}]}}
+    def test_planner_cannot_veto_live_capability_review(self):
+        import ops_worker, sys
+        class Agent:
+            valid_tool_names = {"terminal","read_file","write_file"}
+            def __init__(self, **kwargs):
+                pass
+            def run_conversation(self, prompt, conversation_history):
+                self.prompt = prompt
+                return {"completed":True, "final_response":"Reviewed tools\nSTATE: ESCALATED"}
+        with TemporaryDirectory() as root, patch("ops_worker.decide") as decide, \
+                patch.dict(sys.modules, {"run_agent": SimpleNamespace(AIAgent=Agent)}):
+            decide.return_value = {"decision":"ESCALATED","blocked":"Old blocker","next_step":""}
+            task = {"id":"1013de45","instructions":"Check service",
+                    "result":{"checkpoints":[{"report":"Previous attempt"}]}}
             with patch.dict("os.environ"):
                 answer = ops_worker.run_agent(task, {}, Path(root), Mock())
-            self.assertIn("Schedule maintenance", answer)
+            self.assertIn("Reviewed tools", answer)
             self.assertTrue(answer.endswith("STATE: ESCALATED"))
 
     def test_natural_task_commands_with_classifier_offline(self):

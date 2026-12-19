@@ -166,7 +166,14 @@ def run_agent(task, grant, folder, progress):
         if plan:
             progress("plan", "ralf_plan_review", {}, plan)
             if plan["decision"] == "ESCALATED":
-                return plan["completed"] + "\n\nOwner decision needed: " + plan["blocked"] + "\nSTATE: ESCALATED"
+                # A tool-free planner cannot establish that a capability is unavailable.
+                # Let Hermes inspect live tools before accepting that conclusion.
+                plan = dict(plan, next_step=(
+                    "Independently verify the proposed blockers against your currently available "
+                    "tools and latest review evidence. Earlier tool limitations may be obsolete. "
+                    "Perform any remaining authorized work. If a genuine gate remains, explain "
+                    "exactly what is blocked and escalate without performing gated actions."))
+
         from run_agent import AIAgent
 
         class OperationsAgent(AIAgent):
