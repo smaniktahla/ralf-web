@@ -18,11 +18,8 @@ section { display: flex; flex-direction: column; padding: .8rem; min-height: 0; 
 #log .streaming::after { content: " ▍"; color: #888; }
 #log .note { display: block; font-size: .85em; color: #a33; margin-top: .3rem; }
 #composer { display: flex; flex-direction: column; gap: .5rem; }
-#actions { display: flex; justify-content: flex-end; gap: .5rem; border: none; padding: 0; margin: 0; }
-#actions button { font: inherit; padding: .45rem .8rem; border: 1px solid #bfc9db; border-radius: .45rem; background: white; cursor: pointer; }
-#actions #assign { background: #214eb4; border-color: #214eb4; color: white; }
-#actions button:disabled { opacity: .55; cursor: wait; }
-#actions button:enabled:hover { filter: brightness(.92); }
+#send { align-self: flex-end; background: #214eb4; color: white; border: none; border-radius: .45rem; padding: .45rem 1.2rem; font: inherit; cursor: pointer; }
+#send:disabled { opacity: .55; }
 #task-help { color: #575e6c; }
 #composer textarea { padding: .7rem; border: 1px solid #bfc9db; border-radius: .5rem; min-width: 0; font: inherit; }
 #status { color: #666; min-height: 1.2em; margin: .3rem 0 0; }

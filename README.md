@@ -89,15 +89,27 @@ owner login and existing private worker bearer.
 
 Normal chat can read the authorized ATQ queue and check GitHub merge state.
 For example, ask “Verify PR #6 in smaniktahla/ralf-web on GitHub.”
-In **Chat**, describe a task and click **Assign to Ralf**. Check Ralf’s reply
-for the outcome or queue ID. The button sends a single `/work` request to
-the orchestration-enabled worker. Enter sends the text as typed.
-You can also start a new message with `/work` to authorize orchestration for that turn,
-for example `/work Resume ATQ task 1234abcd and inspect the saved diff`.
-These turns use the installed Ralf lane for plans, queue admission and worker
-lifecycle. The lane continues to own worker isolation, task authorization,
-independent review, verification and PR publication. A previous message's
-`/work` prefix does not authorize a later turn.
+In **Chat**, send a question or a direct assignment with the same Send
+button or Enter. A local model classifies only the current message. Questions,
+examples and drafts stay in chat. Explicit software jobs with an owner/repo
+slug can go to the engineering tools. The legacy prefix is optional.
+
+Investigations and other assignments need no repository. A direct request
+such as “Investigate unusual network traffic on the OPNsense router” creates
+a `ralf_operations` ATQ record and returns its ID. ATQ uses the existing
+human assignee convention with Ralf as context owner. No coding poller
+claims these records. Ralf examines available evidence during the chat turn.
+A pending record does not imply unattended follow-up or completion.
+Identical open requests reuse the same ID within the recent ATQ lookup window.
+
+The web worker uses the AI2 service account's SSH configuration with strict
+host key checking. Only fixed diagnostic commands in `fleet.py` are available.
+Name the host alias in the request. OPNsense defaults to vep1, secondary to
+vep2. Use “all hosts” for fleet health. Network investigations include interface
+and transport counters. Routing requests add routes. SSH output is included
+in local inference. Configuration changes and arbitrary shell access are
+outside this interface. Revoke access by removing the alias from HOSTS and
+restarting ralf-web-chat.
 
 ## Cockpit briefs
 

@@ -20,14 +20,14 @@ const path = require("node:path");
     await page.goto("https://ralf.test/");
     const draft = page.locator("#message");
     for (const [input, expected] of [
-      ["Inspect the diff\nReport findings", "/work Inspect the diff\nReport findings"],
+      ["Inspect the diff\nReport findings", "Inspect the diff\nReport findings"],
       ["/work Check tests", "/work Check tests"],
       ["Any updates?", "Any updates?"],
     ]) {
       await draft.fill(input);
-      if (expected.startsWith("/work")) await page.click("#assign");
+      if (input.includes("Inspect")) await page.click("#send");
       else await draft.press("Enter");
-      await page.waitForFunction(() => !document.querySelector("#actions").disabled &&
+      await page.waitForFunction(() => !document.querySelector("#send").disabled &&
         !document.querySelector("#message").value);
       assert.equal(messages.shift(), expected);
       assert.equal(messages.length, 0);
