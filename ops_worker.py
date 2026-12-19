@@ -80,7 +80,7 @@ def checkpoint(messages):
 MONITOR_POLICY = """
 Routine reversible management of the user health-monitor timer is authorized.
 Use ralf_refresh_monitor_timer on each affected host after checking the monitor is safe.
-This tool only restarts the timer. It never authorizes restarting the live Codex daemon.
+The updated tool clears stale exited monitor state before rearming the timer. If infinity persisted after a prior restart, retry with this updated tool. It never authorizes restarting the live Codex daemon.
 Check for a stale active (exited) oneshot and verify actual repeated automatic runs.
 Do not request owner approval merely because the timer operation is named restart.
 """
