@@ -59,3 +59,17 @@ class AssignmentTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 fleet.diagnose("ai1", "shell")
             run.assert_not_called()
+
+    def test_retry_only_adjacent_owner_brief(self):
+        brief = "# ATQ — Connectivity\n\n**Assigned to:** Ralf\\\n**Status:** Ready"
+        retry = "Ok please try again. "
+        history = [{"role": "user", "content": brief}, {"role": "assistant", "content": "No ID"}]
+        self.assertEqual(intent.retry_brief(retry, history), brief)
+        self.assertIsNone(intent.retry_brief(retry, history[1:]))
+        self.assertIsNone(intent.retry_brief("Any news?", history))
+        with patch("operations.admit", return_value=("1013de45", "done")) as admit:
+            turn = owner_turn(Mock(), Mock(), classify=lambda text: "TASK" if text == brief else "CHAT")
+            self.assertIn("1013de45", turn(retry, history))
+            admit.assert_called_once_with(None, brief, retry=True)
+        history.append({"role": "user", "content": "Discuss the router"})
+        self.assertIsNone(intent.retry_brief(retry, history))

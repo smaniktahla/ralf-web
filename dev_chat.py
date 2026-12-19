@@ -113,7 +113,12 @@ def owner_turn(read_turn, work_turn, *, classify=None, lane=None):
             if not classify:
                 return work_turn(objective, history, on_text)
             message = objective
+        retry = intent.retry_brief(message, history)
+        if retry:
+            message = retry
         mode = classify(message) if classify else "CHAT"
+        if retry and mode != "TASK":
+            return "I could not confirm an operations assignment. Which task should I retry?"
         if mode == "ENGINEERING":
             return work_turn(message, history, on_text)
         if mode == "CHAT":
@@ -121,12 +126,14 @@ def owner_turn(read_turn, work_turn, *, classify=None, lane=None):
         if mode != "TASK":
             return "I could not verify your intent. No work was started. Please try again."
         try:
-            task_id, state = operations.admit(lane, message)
+            task_id, state = operations.admit(lane, message, retry=bool(retry))
         except (OSError, ValueError, KeyError, TypeError):
             return "ATQ admission could not be verified. Check the queue before retrying."
         receipt = f"ATQ {task_id} · {state} · Ralf operations\n\n"
         if on_text:
             on_text(receipt)
+        if state in ("done", "backlog", "escalated"):
+            return receipt + "Existing record found. No new work started."
         evidence = fleet.collect(message)
         prompt = (f"Already admitted as ATQ {task_id} ({state}). Analyze the request now. "
                   "Do not request a repository, resubmit, or claim background execution. "
@@ -244,7 +251,8 @@ def run_worker(model, port):
         read = chat_turn(
             AIAgent, model,
             identity + "\nThis browser turn can verify GitHub and ATQ state with ralf_status. "
-            "Answer questions directly. Never require a command or button. If unclear, ask what to do.",
+            "Operations are admitted by the web server without a repository. For ATQ status, omit repo unless explicitly requested. "
+            "Never assume that a repository search covers operations. Answer questions directly. Never require a command or button. If unclear, ask what to do.",
             toolsets=[STATUS_SET], expected_tools=STATUS_TOOLS,
         )
         work = chat_turn(

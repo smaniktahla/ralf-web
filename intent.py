@@ -39,3 +39,25 @@ def classify(message, model, base_url):
             r"(?i)\b(?:smaniktahla/[\w.-]+|[0-9a-f]{8})\b", text):
         return "TASK"
     return label if label in {"TASK", "ENGINEERING", "CHAT"} else "UNKNOWN"
+
+
+RETRY = re.compile(r"(?i)(?:ok(?:ay)?[, ]+)?(?:please )?(?:try again|retry)(?: please)?[.!]?")
+
+
+def retry_brief(message, history):
+    """Resolve only contiguous retries of a standalone Ready brief from the owner."""
+    if not RETRY.fullmatch(message.strip()):
+        return None
+    for entry in reversed(history):
+        if entry["role"] != "user":
+            continue
+        text = entry["content"].strip()
+        if RETRY.fullmatch(text):
+            continue
+        header = text.split("\n\n## ", 1)[0].replace("*", "").replace("\\", "")
+        if (re.match(r"(?i)^# ATQ\s+[-—–]\s+\S", header)
+                and re.search(r"(?im)^Assigned to:[ \t]*Ralf[ \t]*$", header)
+                and re.search(r"(?im)^Status:[ \t]*Ready[ \t]*$", header)):
+            return text
+        break
+    return None

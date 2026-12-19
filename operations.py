@@ -13,13 +13,16 @@ def records(lane, state):
             and (t.get("context") or {}).get("source") == "ralf-web"]
 
 
-def admit(lane, message):
+def admit(lane, message, *, retry=False):
     text = message.strip()
     key = hashlib.sha256(text.encode()).hexdigest()
     title = re.sub(r"^#+\s*", "", text.splitlines()[0])[:140]
     with (lane.PROFILE / "admission.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        for state in ("pending", "active", "escalated"):
+        states = ("pending", "active", "escalated")
+        if retry:
+            states += ("done", "backlog")
+        for state in states:
             for task in records(lane, state):
                 if task["context"].get("digest") == key:
                     return task["id"], task["status"]
