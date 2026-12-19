@@ -89,7 +89,10 @@ owner login and existing private worker bearer.
 
 Normal chat can read the authorized ATQ queue and check GitHub merge state.
 For example, ask “Verify PR #6 in smaniktahla/ralf-web on GitHub.”
-Start a new message with `/work` to authorize orchestration for that turn,
+In **Chat**, describe a task and click **Assign to Ralf**. Check Ralf’s reply
+for the outcome or queue ID. The button sends a single `/work` request to
+the orchestration-enabled worker. Enter sends the text as typed.
+You can also start a new message with `/work` to authorize orchestration for that turn,
 for example `/work Resume ATQ task 1234abcd and inspect the saved diff`.
 These turns use the installed Ralf lane for plans, queue admission and worker
 lifecycle. The lane continues to own worker isolation, task authorization,
@@ -151,3 +154,11 @@ with `ss -ltnp 'sport = :8643'` on Linux. The worker should appear only at
 `127.0.0.1:8643`. Remove the authorization header from the curl request to
 verify HTTP 401, then POST to `/atq/tasks` on the chat port with the chat key to
 verify HTTP 404.
+
+## LAN startup recovery
+
+Install `deploy/ralf-web-retry.conf` under
+`~/.config/systemd/user/ralf-web.service.d/` and run
+`systemctl --user daemon-reload`. With the service enabled and user lingering
+active, a failed bind during boot retries every 15 seconds until the LAN
+address is available. Check `systemctl --user status ralf-web` for persistent errors.

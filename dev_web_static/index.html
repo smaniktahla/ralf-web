@@ -34,8 +34,12 @@
     <section>
       <ol id="log" aria-live="polite"></ol>
       <form id="composer">
-        <textarea id="message" rows="3" required placeholder="Message Ralf"></textarea>
-        <button id="send">Send</button>
+        <textarea id="message" rows="3" required aria-label="Message or task" placeholder="Ask a question or describe a task"></textarea>
+        <fieldset id="actions">
+          <button id="send">Send chat</button>
+          <button id="assign" aria-describedby="task-help">Assign to Ralf</button>
+        </fieldset>
+        <small id="task-help">Enter sends chat. Shift+Enter adds a line. Assign to Ralf authorizes work for this message only.</small>
       </form>
       <p id="status" role="status"></p>
     </section>

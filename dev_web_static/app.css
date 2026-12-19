@@ -17,8 +17,14 @@ section { display: flex; flex-direction: column; padding: .8rem; min-height: 0; 
 #log .assistant { background: #f4f4f4; }
 #log .streaming::after { content: " ▍"; color: #888; }
 #log .note { display: block; font-size: .85em; color: #a33; margin-top: .3rem; }
-#composer { display: flex; gap: .5rem; }
-#composer textarea { flex: 1; min-width: 0; font: inherit; }
+#composer { display: flex; flex-direction: column; gap: .5rem; }
+#actions { display: flex; justify-content: flex-end; gap: .5rem; border: none; padding: 0; margin: 0; }
+#actions button { font: inherit; padding: .45rem .8rem; border: 1px solid #bfc9db; border-radius: .45rem; background: white; cursor: pointer; }
+#actions #assign { background: #214eb4; border-color: #214eb4; color: white; }
+#actions button:disabled { opacity: .55; cursor: wait; }
+#actions button:enabled:hover { filter: brightness(.92); }
+#task-help { color: #575e6c; }
+#composer textarea { padding: .7rem; border: 1px solid #bfc9db; border-radius: .5rem; min-width: 0; font: inherit; }
 #status { color: #666; min-height: 1.2em; margin: .3rem 0 0; }
 #views { margin-left: auto; display: flex; gap: .4rem; }
 #brief-new { display: flex; flex-direction: column; gap: .4rem; }
@@ -29,6 +35,7 @@ section { display: flex; flex-direction: column; padding: .8rem; min-height: 0; 
 #brief-result[data-kind="error"] { color: #a33; }
 
 @media (max-width: 640px) {
+  header > span { display: none; }
   main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   nav { border-right: 0; border-bottom: 1px solid #ddd; max-height: 7rem; }
   nav ul { margin: .3rem 0 0; }

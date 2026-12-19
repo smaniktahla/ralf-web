@@ -84,7 +84,7 @@ async function open(id) {
   location.hash = id;
   clearTimeout(pollTimer);
   waitingForReply = true;
-  $("send").disabled = true;
+  $("actions").disabled = true;
   if (shown !== id) {
     $("log").replaceChildren();
     shown = id;
@@ -104,7 +104,7 @@ async function open(id) {
   }
   // A reply still running on the server (for example after a refresh) is polled until it settles.
   waitingForReply = turns.some((turn) => turn.status === "streaming");
-  $("send").disabled = busy || waitingForReply;
+  $("actions").disabled = busy || waitingForReply;
   if (!busy && waitingForReply) {
     status("Reply in progress on the server…");
     pollTimer = setTimeout(() => current === id && open(id), 1000);
@@ -116,7 +116,7 @@ async function open(id) {
 
 async function submit(pending) {
   busy = true;
-  $("send").disabled = true;
+  $("actions").disabled = true;
   bubble("user", pending.message);
   const reply = bubble("assistant", "", "streaming");
   const text = reply.querySelector("span");
@@ -127,7 +127,7 @@ async function submit(pending) {
       body: JSON.stringify({ message_id: pending.message_id, message: pending.message }),
     });
     if (res.status === 409 && (await res.json()).error === "turn_in_progress") {
-      $("message").value = pending.message;
+      $("message").value = pending.assigning ? pending.message.slice(6) : pending.message;
       finished = true;
       return;
     }
@@ -168,7 +168,7 @@ async function submit(pending) {
   } finally {
     if (finished) localStorage.removeItem(PENDING);
     busy = false;
-    $("send").disabled = waitingForReply;
+    $("actions").disabled = waitingForReply;
     if (current === pending.conversation) await open(current);
   }
 }
@@ -190,12 +190,18 @@ $("message").addEventListener("keydown", (event) => {
 
 $("composer").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const message = $("message").value;
-  if (submitting || busy || waitingForReply || !message.trim()) return;
+  const draft = $("message").value;
+  if (submitting || busy || waitingForReply || !draft.trim()) return;
+  const assigning = event.submitter === $("assign");
+  const message = assigning ? "/work " + draft.trim().replace(/^\/work(?:\s+|$)/, "") : draft;
+  if (assigning && message === "/work ") {
+    status("Describe the task you want Ralf to perform.");
+    return;
+  }
   submitting = true;
   try {
     const conversation = current || (await newConversation());
-    const pending = { conversation, message_id: crypto.randomUUID(), message };
+    const pending = { conversation, message_id: crypto.randomUUID(), message, assigning };
     // Saved before sending so a refresh can resubmit the same ID without a second model call.
     localStorage.setItem(PENDING, JSON.stringify(pending));
     $("message").value = "";
