@@ -120,3 +120,15 @@ class AssignmentTests(unittest.TestCase):
             self.assertEqual(task["status"], "escalated")
             self.assertIn("pending", turn("Resume 1013de45 after reviewing the evidence", []))
             self.assertNotEqual(operations.grant_for(lane, task)["revision"], grant["revision"])
+
+    def test_checkpoint_is_local_and_bounded(self):
+        import ops_worker
+        with patch("urllib.request.urlopen", return_value=io.BytesIO(
+                b'{"choices":[{"message":{"content":"Found the cause"}}]}')) as send:
+            answer = ops_worker.checkpoint([{"role":"user","content":"Investigate"},
+                                           {"role":"tool","content":"x"*100000+"verified"}])
+            self.assertEqual(answer, "Found the cause")
+            req = send.call_args.args[0]
+            self.assertIn("127.0.0.1",req.full_url)
+            self.assertIn(b"verified",req.data)
+            self.assertLess(len(req.data),3000)
