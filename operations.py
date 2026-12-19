@@ -153,3 +153,54 @@ def resume(lane, task):
     return (f"ATQ {key} · {resumed['status']} · Ralf operations\n\n"
             "Ralf will recheck remaining work under the existing permissions.\n\n"
             "Last checkpoint\n" + (current.get("result") or {}).get("latest_report", "No report yet."))
+
+
+def evidence_target(message, history):
+    """Bind pasted results to the preceding task request before interpreting their contents."""
+    if not history or history[-1]["role"] != "assistant":
+        return None
+    reply = history[-1]["content"]
+    receipt = re.match(r"ATQ ([a-f0-9]{8}) · (?:active|pending|escalated) · Ralf operations", reply)
+    if not receipt:
+        return None
+    text = message.strip()
+    if re.match(r"(?i)^(?:here (?:is|are|you go)|output|results?|logs?)\b[^\n]*[:\n]", text):
+        return receipt[1]
+    if "\n" not in text:
+        return None
+    commands = re.findall(r"`([^`\n]+)`", reply)
+    if any(len(cmd.split()) >= 2 and any(
+            line.strip() == cmd or line.rstrip().endswith(("$ " + cmd, "# " + cmd, "> " + cmd))
+            for line in text.splitlines()) for cmd in commands):
+        return receipt[1]
+    if re.search(r"(?i)\b(?:output|paste|must run|logs|command results)\b", reply) and re.match(
+            r"^(?:\S+@\S+[:~].*?[$#] |[$>] |```|\d{4}-\d\d-\d\d[T ])", text):
+        return receipt[1]
+    return None
+
+
+def record_evidence(lane, key, message):
+    """Keep evidence in the private task directory, independent of in-flight ATQ writes."""
+    task = lane.api("/" + key)
+    if not grant_for(lane, task) or task["status"] not in ("active", "pending", "escalated"):
+        return f"ATQ {key} cannot accept evidence in its current state. No changes made."
+    folder = lane.PROFILE / "operations" / key / "owner-evidence"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    text = message.strip()
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    path = folder / (digest + ".txt")
+    if not path.exists():
+        with tempfile.NamedTemporaryFile("w", dir=folder, delete=False) as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(stream.name, path)
+    return (f"ATQ {key} · {task['status']} · Ralf operations\n\n"
+            "Received your output as evidence for this task. Ralf will review it under "
+            "the existing permissions.")
+
+
+def owner_evidence(lane, key):
+    folder = lane.PROFILE / "operations" / key / "owner-evidence"
+    return [p for p in sorted(folder.glob("*.txt"), key=lambda f: f.stat().st_mtime_ns)
+            if re.fullmatch(r"[0-9a-f]{64}", p.stem) and not p.is_symlink()]

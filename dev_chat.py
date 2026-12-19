@@ -120,6 +120,9 @@ def owner_turn(read_turn, work_turn, *, classify=None, lane=None, durable=False)
         existing = None
         if durable:
             try:
+                target = operations.evidence_target(message, history)
+                if target:
+                    return operations.record_evidence(lane, target, message)
                 existing = operations.lookup(lane, message, history)
             except (OSError, KeyError, ValueError, TypeError):
                 return "I could not match a unique ATQ record. Please specify the task ID."
