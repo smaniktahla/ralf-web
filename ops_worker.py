@@ -36,7 +36,11 @@ STATE: ESCALATED
 STATE: DONE
 CONTINUE means another automatic turn. State findings, plan and next step.
 ESCALATED requires a concrete blocker or decision, evidence and the precise request.
-Do all safe in-scope work before escalating. DONE requires all acceptance criteria
+When only part of the work is gated, leave that part untouched, record the gate,
+and CONTINUE independent safe work. Never seek broader access for work you can
+perform as the service user. Finish durable documentation, staging and safe tests
+before escalating. Follow through on the previous checkpoint's next action instead
+of repeating inventory. DONE requires all acceptance criteria
 met, independent validation evidence, documentation and artifact paths. Never mark
 an untested change done. Your response is saved to ATQ automatically."""
 
@@ -96,10 +100,11 @@ def run_agent(task, grant, folder, progress):
             raise RuntimeError("Required Hermes operations tools unavailable")
         previous = task.get("result") or {}
         history = previous.get("checkpoints", [])
-        context = [step["report"][:4000] for step in history[-4:]] or str(previous)[:5000]
+        context = [step["report"][-6000:] for step in history[-4:]] or str(previous)[:5000]
         prompt = (f"Task {task['id']}. Private work folder {folder}.\n"
                   f"{task['instructions']}\nOwner follow-up: {grant.get('direction','')}\n"
                   f"Previous findings: {context}\nCurrent attempt: {previous['attempts']}. "
+                  "Continue the next unfinished authorized step. Preserve completed work. "
                   "Use tools now. End with the STATE line.")
         result = agent.run_conversation(prompt, conversation_history=[])
         answer = result.get("final_response") or ""
@@ -109,7 +114,8 @@ def run_agent(task, grant, folder, progress):
             if not answer.strip():
                 raise RuntimeError("Hermes turn incomplete")
             # Hermes may summarize after exhausting the per-turn tool budget.
-            return answer + "\nSTATE: CONTINUE"
+            partial = re.sub(r"(?im)^STATE:\s*(DONE|CONTINUE|ESCALATED)\s*$", "", answer)
+            return partial.rstrip() + "\nSTATE: CONTINUE"
         return answer
 
 
