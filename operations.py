@@ -117,3 +117,39 @@ def summary(task):
     return (f"ATQ {task['id']} · {task['status']} · Ralf operations\n\n"
             f"{task['context'].get('title', '')}\n"
             f"Turns: {turns} · Tool calls: {result.get('tool_count', 0)}\n\n{latest}")
+
+
+def task_command(message, key):
+    """Recognize direct owner commands only, never embedded instructions."""
+    text = " ".join(message.lower().split())
+    text = re.sub(r"^(?:hi|hey|hello)\b[, ]+(?:ralf\b[, ]*)?", "", text)
+    ref = rf"(?:(?:task|atq) +)?{re.escape(key)}"
+    if re.match(r"^(?:what(?:'s| is) the status|status|any updates?|progress|show (?:me )?(?:the )?(?:status|report|progress))\b", text):
+        return "status"
+    if re.fullmatch(
+            rf"(?:{ref}(?: should be active)?[,.: ]+)?"
+            rf"(?:(?:can|could|would) you )?(?:please )?(?:resume|continue|retry|proceed)"
+            rf"(?: (?:with )?{ref})?[?.!]*"
+            r"(?: (?:please )?report (?:any )?(?:blockers|issues)(?: or issues)?(?: here)?[.!]*)?", text):
+        return "resume"
+    return None
+
+
+def resume(lane, task):
+    """Resume under the original grant. A retry provides no new permissions."""
+    key = task["id"]
+    try:
+        current = lane.api("/" + key)
+        if not grant_for(lane, current):
+            return "No matching owner authorization. No work started."
+        if current["status"] not in ("escalated", "backlog"):
+            return summary(current)
+        resumed = lane.api("/" + key, "PATCH", {
+            "actor": "ralf", "status": "pending",
+            "reason": "Owner requested continuation under existing permissions",
+        })
+    except (OSError, ValueError, KeyError, TypeError):
+        return "I could not verify the resume request.\n\n" + summary(task)
+    return (f"ATQ {key} · {resumed['status']} · Ralf operations\n\n"
+            "Ralf will recheck remaining work under the existing permissions.\n\n"
+            "Last checkpoint\n" + (current.get("result") or {}).get("latest_report", "No report yet."))

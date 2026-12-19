@@ -163,3 +163,22 @@ class AssignmentTests(unittest.TestCase):
                 answer = ops_worker.run_agent(task, {}, Path(root), Mock())
             self.assertIn("Schedule maintenance", answer)
             self.assertTrue(answer.endswith("STATE: ESCALATED"))
+
+    def test_natural_task_commands_with_classifier_offline(self):
+        import operations
+        record = {"id":"1013de45", "status":"escalated", "context":{"title":"Test"},
+                  "result":{"latest_report":"Maintenance window needed"}}
+        lane = Mock()
+        lane.api.side_effect = [record, dict(record, status="pending")]
+        classify = Mock(side_effect=AssertionError("unexpected inference"))
+        turn = owner_turn(Mock(), Mock(), classify=classify, lane=lane, durable=True)
+        with patch("operations.lookup", return_value=record), patch("operations.grant_for", return_value={"revision":"same"}), patch("operations.authorize") as authorize:
+            self.assertIn("Maintenance window", turn("Hi Ralf, Status 1013de45?", []))
+            lane.api.assert_not_called()
+            reply = turn("Task 1013de45 should be active, can you please continue? Report any blockers or issues here.", [])
+            self.assertIn("pending", reply)
+            self.assertIn("Maintenance window", reply)
+            self.assertEqual(lane.api.call_args.args[:2], ("/1013de45", "PATCH"))
+            authorize.assert_not_called()
+        for text in ["Don't resume 1013de45", "Example: continue 1013de45", "> Resume 1013de45"]:
+            self.assertIsNone(operations.task_command(text, "1013de45"))

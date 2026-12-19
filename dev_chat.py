@@ -123,13 +123,19 @@ def owner_turn(read_turn, work_turn, *, classify=None, lane=None, durable=False)
                 existing = operations.lookup(lane, message, history)
             except (OSError, KeyError, ValueError, TypeError):
                 return "I could not match a unique ATQ record. Please specify the task ID."
-            if existing and re.match(r"(?i)^\s*(?:what(?:'s| is) the status|status|any updates?|progress|show (?:me )?(?:the )?(?:status|report|progress))", message):
-                return operations.summary(existing)
+            if existing:
+                command = operations.task_command(message, existing["id"])
+                if command == "status":
+                    return operations.summary(existing)
+                if command == "resume":
+                    return operations.resume(lane, existing)
         mode = classify(message) if classify else "CHAT"
         if retry and mode != "TASK":
             return "I could not confirm an operations assignment. Which task should I retry?"
         if existing and mode == "ENGINEERING":
             mode = "TASK"
+        if existing and mode == "UNKNOWN":
+            return "I could not confirm a change. The task is unchanged.\n\n" + operations.summary(existing)
         if existing and mode == "CHAT":
             return operations.summary(existing)
         if mode == "ENGINEERING":
