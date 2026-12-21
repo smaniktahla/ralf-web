@@ -109,7 +109,12 @@ class TestAegStatus(unittest.TestCase):
 
     def test_health_reads_ingest_state(self):
         h = self.aeg.health()
-        self.assertAlmostEqual(h["last_run_at"], NOW - 60)
+        # ingest_state.value has TEXT affinity: SQLite versions differ in how
+        # many digits they keep when converting the float (3.45.1 truncates to
+        # 15 significant digits). Assert a timestamp-appropriate tolerance,
+        # not bit-exact equality — this test verifies health() reads the right
+        # state, not SQLite's float formatting.
+        self.assertAlmostEqual(h["last_run_at"], NOW - 60, delta=1e-3)
         self.assertEqual(h["error_count"], 0)
         self.assertIsNotNone(h["ingestion_lag_s"])
 
