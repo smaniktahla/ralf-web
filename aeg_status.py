@@ -137,28 +137,41 @@ class AegStatus:
     # ---- windows -----------------------------------------------------------
 
     def windows(self, limit: int = 40) -> list[dict]:
-        """Latest observation per unique (provider, window_id)."""
+        """Latest observation per unique (provider, window_id).
+
+        Latest-per-key is computed FIRST (row_number filter in SQL), then the
+        result is capped by window count — never by a global row cap. A global
+        row cap would silently drop dormant windows whose latest row falls
+        outside the newest rows overall: absence-as-confirmation, which this
+        module forbids elsewhere. The cap here is explicit and window-count-
+        based; callers who need more raise `limit`.
+        """
         sem = self.semantics()
         now = time.time()
         with self._connect() as conn:
             rows = conn.execute("""
                 select provider, window_id, kind, "limit", used, reset_at,
-                       observed_at,
-                       row_number() over (
-                           partition by provider, window_id
-                           order by observed_at desc) rn
-                  from quota_windows
+                       observed_at
+                  from (select provider, window_id, kind, "limit", used,
+                               reset_at, observed_at,
+                               row_number() over (
+                                   partition by provider, window_id
+                                   order by observed_at desc) rn
+                          from quota_windows)
+                 where rn = 1
                  order by observed_at desc
-                 limit 500
-                """).fetchall()
+                 limit ?
+                """, (limit,)).fetchall()
         out = []
         for r in rows:
-            if r["rn"] != 1:
-                continue
             w = dict(r)
-            w.pop("rn", None)
             age = now - (w["observed_at"] or 0)
             w["age_s"] = age
+            # Mode priority: temporal evidence first, capacity second. A
+            # window whose reset has passed is historical regardless of
+            # whether its capacity is known — "unknown" describes missing
+            # capacity, not an unexpired window. Checking unknown-capacity
+            # first would hide the elapsed status of expired windows.
             if w["observed_at"] is None:
                 w["mode"] = "unknown"
             elif age > sem["live_window_s"]:
@@ -170,8 +183,6 @@ class AegStatus:
             else:
                 w["mode"] = "live"
             out.append(w)
-            if len(out) >= limit:
-                break
         return out
 
     # ---- per-session context -----------------------------------------------

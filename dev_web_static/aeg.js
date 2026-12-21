@@ -16,12 +16,6 @@ const AEG_POLL_MS = 60000;      // browser polling; freshness rules are server-s
 let aegTimer = null;
 let aegLastState = "unknown";  // ok | unavailable | no-data | error
 
-function aegEsc(text) {
-  const span = document.createElement("span");
-  span.textContent = String(text ?? "");
-  return span;
-}
-
 function aegNode(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;

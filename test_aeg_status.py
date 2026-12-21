@@ -245,6 +245,35 @@ class TestAegStatus(unittest.TestCase):
         live = [w for w in self.aeg.windows() if w["window_id"] == "w-live"][0]
         self.assertEqual(live["used"], 42)  # the newer observation, not 1
 
+    def test_windows_dormant_window_not_dropped_by_row_cap(self):
+        """Regression: a global row cap (limit N ordered by observed_at) would
+        silently drop a dormant window whose latest row falls outside the
+        newest rows overall — absence-as-confirmation. Latest-per-key must be
+        computed first; the cap applies to window count, not raw rows."""
+        db = sqlite3.connect(self.path)
+        # 600 newer rows from a busy window push any older row out of a
+        # global top-500 cap
+        for i in range(600):
+            db.execute(
+                'insert into quota_windows(provider, window_id, kind, "limit",'
+                ' used, reset_at, observed_at, ingested_at)'
+                " values('busy', 'w-busy', '5h', 100, ?, ?, ?, ?)",
+                (float(i), NOW + 3600, NOW - i, NOW - i))
+        # dormant window: last observed long before all of the above
+        db.execute(
+            'insert into quota_windows(provider, window_id, kind, "limit",'
+            ' used, reset_at, observed_at, ingested_at)'
+            " values('dormant', 'w-dormant', '5h', 100, 5, ?, ?, ?)",
+            (NOW - 500000, NOW - 600000, NOW - 600000))
+        db.commit()
+        db.close()
+        windows = self.aeg.windows(limit=500)
+        ids = {w["window_id"] for w in windows}
+        self.assertIn("w-dormant", ids)
+        dormant = [w for w in windows if w["window_id"] == "w-dormant"][0]
+        self.assertEqual(dormant["mode"], "historical")  # surfaced, not vanished
+        self.assertIn("w-live", ids)  # existing windows still present
+
     # ---- sessions ----------------------------------------------------------
 
     def test_sessions_latest_per_field_and_grouping(self):
