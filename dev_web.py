@@ -42,6 +42,7 @@ STATIC_FILES = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/briefs.js": ("briefs.js", "text/javascript; charset=utf-8"),
+    "/aeg.js": ("aeg.js", "text/javascript; charset=utf-8"),
 }
 CONVERSATION = re.compile(r"/api/conversations/([A-Za-z0-9_-]{1,64})")
 MESSAGES = re.compile(r"/api/conversations/([A-Za-z0-9_-]{1,64})/messages")

@@ -28,6 +28,25 @@ section { display: flex; flex-direction: column; padding: .8rem; min-height: 0; 
 .brief-actions { display: flex; gap: .5rem; margin: .4rem 0; }
 #brief-result[data-kind="error"] { color: #a33; }
 
+/* AEG Governor view + header indicator. Author: Ralf. */
+#aeg-indicator { font-size: .85em; color: #666; white-space: nowrap; }
+#aeg-indicator[data-state="live"] { color: #0a7d2f; }
+#aeg-indicator[data-state="historical"] { color: #8a6d00; }
+#aeg-indicator[data-state="unavailable"], #aeg-indicator[data-state="error"] { color: #a33; }
+#governor section { overflow-y: auto; }
+.aeg-panel { border: 1px solid #ddd; border-radius: .4rem; padding: .8rem; margin: .4rem 0; }
+.aeg-muted { color: #666; font-size: .85em; }
+.aeg-table { border-collapse: collapse; margin: .4rem 0; width: 100%; font-size: .9em; }
+.aeg-table th, .aeg-table td { border: 1px solid #ddd; padding: .3rem .5rem; text-align: left; }
+.aeg-table th { background: #f4f4f4; }
+.aeg-mode-live { color: #0a7d2f; font-weight: 600; }
+.aeg-mode-historical { color: #8a6d00; }
+.aeg-mode-simulated { color: #6633cc; }
+.aeg-mode-unknown { color: #a33; }
+.aeg-live { color: #0a7d2f; }
+.aeg-historical { color: #8a6d00; }
+.aeg-overage { color: #a33; font-weight: 600; }
+
 @media (max-width: 640px) {
   main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   nav { border-right: 0; border-bottom: 1px solid #ddd; max-height: 7rem; }

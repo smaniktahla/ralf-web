@@ -9,9 +9,11 @@
 </head>
 <body>
   <header><h1>Ralf</h1><span>private development chat</span>
+    <span id="aeg-indicator" data-state="" hidden></span>
     <div id="views" hidden>
       <button type="button" id="show-chat">Chat</button>
       <button type="button" id="show-briefs">Briefs</button>
+      <button type="button" id="show-governor">Governor</button>
       <button id="logout" type="button">Sign out</button>
       <span id="brief-busy" role="status"></span>
     </div>
@@ -64,7 +66,12 @@
       <p id="brief-result" role="status"></p>
     </section>
   </main>
+  <main id="governor" hidden>
+    <nav><p class="aeg-muted">Read-only AEG telemetry. Nothing here executes; decisions are advisory.</p></nav>
+    <section id="governor-body"></section>
+  </main>
   <script src="/app.js"></script>
   <script src="/briefs.js"></script>
+  <script src="/aeg.js"></script>
 </body>
 </html>

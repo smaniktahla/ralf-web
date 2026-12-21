@@ -332,7 +332,7 @@ class BrowserChatTests(unittest.TestCase):
             {"role": "user", "content": "who are you?"},
             {"role": "assistant", "content": "Ralf here."}]))
         # Nothing the browser can fetch carries the worker bearer.
-        for path in ("/", "/app.js", "/app.css", "/api/conversations",
+        for path in ("/", "/app.js", "/app.css", "/aeg.js", "/api/conversations",
                      f"/api/conversations/{conversation}"):
             with self.subTest(path=path):
                 self.assertNotIn(CHAT_KEY.encode(), call(h.app, "GET", path, None, cookie)[2])
@@ -598,6 +598,55 @@ const run = expression => vm.runInContext(expression, context);
         source = (Path(__file__).resolve().parent / "dev_web_static" / "app.js").read_text()
         self.assertIn("const seq = ++openSeq;", source)
         self.assertEqual(source.count("if (seq !== openSeq) return;"), 2)
+
+    def test_aeg_indicator_preserves_overage_and_labels_session(self):
+        """Bits frontend directives: agent sessions by default (budget pseudo-
+        sessions excluded), header labels the session it represents, and
+        utilization above 100% is preserved rather than clamped."""
+        result = subprocess.run(["node", "-"], cwd=Path(__file__).resolve().parent, check=True,
+                                stdout=subprocess.PIPE, timeout=10, input=r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const elements = new Map();
+const $ = id => {
+  if (!elements.has(id)) elements.set(id, {
+    dataset: {}, textContent: "", hidden: false, title: "",
+    addEventListener() {},
+  });
+  return elements.get(id);
+};
+const snapshot = {
+  sessions: {
+    budget: { kind: "budget", newest_observation_at: 1, freshness_s: 1,
+              classification: "active", fields: {} },
+    "sess-a": { kind: "session", newest_observation_at: 2, freshness_s: 100,
+                classification: "active",
+                fields: { "context.utilization": { value: 1.25 } } },
+  },
+  semantics: { observe_cadence_s: 900 },
+};
+const context = vm.createContext({
+  $,
+  document: { createElement: () => ({}) },
+  api: async () => ({ ok: true, status: 200, json: async () => snapshot }),
+  setInterval: () => 0,
+  clearInterval: () => {},
+});
+vm.runInContext(fs.readFileSync("dev_web_static/aeg.js", "utf8"), context);
+(async () => {
+  await vm.runInContext("refreshAegIndicator()", context);
+  const indicator = $("aeg-indicator");
+  const text = indicator.textContent;
+  assert.ok(text.includes("125.0%"), "overage preserved, not clamped: " + text);
+  assert.ok(text.includes("sess-a"), "header labels the session it represents: " + text);
+  assert.ok(!text.includes("budget"), "budget pseudo-session excluded from header");
+  assert.equal(indicator.dataset.state, "live");
+  console.log("aeg indicator checks completed");
+})().catch(error => { console.error(error); process.exitCode = 1; });
+""",
+                                text=True)
+        self.assertEqual(result.stdout.strip(), "aeg indicator checks completed")
 
 
 if __name__ == "__main__":
