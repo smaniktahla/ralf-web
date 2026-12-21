@@ -29,6 +29,7 @@ import threading
 import time
 from wsgiref.simple_server import WSGIServer, make_server
 
+from aeg_status import AegStatus, aeg_route
 from cockpit_briefs import Briefs, brief_route, git_spec_resolver
 from dev_backend import read_object, read_sse, response, sse
 from dev_chat import MAX_HISTORY, STREAM_KEEPALIVE_SECONDS
@@ -288,7 +289,8 @@ def _stream(events):
             return
 
 
-def web_app(store, relay, verify_session, login, *, logout=None, origin=None, briefs=None):
+def web_app(store, relay, verify_session, login, *, logout=None, origin=None, briefs=None,
+            aeg=None):
     def cookie(value, *, clear=False):
         suffix = "; Secure" if origin and origin.startswith("https:") else ""
         age = 0 if clear else SESSION_TTL
@@ -337,6 +339,10 @@ def web_app(store, relay, verify_session, login, *, logout=None, origin=None, br
                          {"id": store.create_conversation(principal)})
         if briefs is not None:
             handled = brief_route(briefs, principal, method, path, environ)
+            if handled is not None:
+                return reply(start_response, *handled)
+        if aeg is not None:
+            handled = aeg_route(aeg, principal, method, path, environ)
             if handled is not None:
                 return reply(start_response, *handled)
 
@@ -404,6 +410,8 @@ def main():
                         help="local git clone that pinned spec references resolve against")
     parser.add_argument("--atq-adapter", metavar="MODULE:CALLABLE",
                         help="existing idempotent ATQ adapter (admission disabled by default)")
+    parser.add_argument("--aeg-db", type=Path,
+                        help="AEG collector telemetry DB, opened read-only (AEG status disabled if absent)")
     args = parser.parse_args()
     if args.hash_password:
         print(encode_password(getpass("Owner password: ")))
@@ -435,11 +443,19 @@ def main():
     admit_task = load_adapter(args.atq_adapter) if args.atq_adapter else None
     if admit_task is None:
         print("ATQ admission disabled; pass --atq-adapter to enable it", file=sys.stderr)
+    aeg = None
+    if args.aeg_db:
+        if args.aeg_db.exists():
+            aeg = AegStatus(str(args.aeg_db))
+            print(f"AEG status enabled (read-only): {args.aeg_db}", file=sys.stderr)
+        else:
+            print(f"AEG status disabled: no collector DB at {args.aeg_db}", file=sys.stderr)
     store = Store(args.db)
     briefs = Briefs(args.db, admit_task=admit_task,
                     resolve_spec=git_spec_resolver(args.spec_repo))
     app = web_app(store, Relay(store, hermes_upstream(args.chat_port, chat_key)),
-                  sessions.verify, sessions.login, logout=sessions.logout, origin=origin, briefs=briefs)
+                  sessions.verify, sessions.login, logout=sessions.logout, origin=origin, briefs=briefs,
+                  aeg=aeg)
     with make_server(str(address), args.port, app, server_class=ThreadingWSGIServer) as server:
         if tls:
             server.socket = tls.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
