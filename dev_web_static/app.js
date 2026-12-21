@@ -26,6 +26,9 @@ function showLogin() {
   resetBriefs();
   $("chat").hidden = true;
   $("briefs").hidden = true;
+  $("governor").hidden = true;
+  const indicator = $("aeg-indicator");
+  if (indicator) { indicator.hidden = true; indicator.textContent = ""; }
   $("views").hidden = true;
   $("login").hidden = false;
 }

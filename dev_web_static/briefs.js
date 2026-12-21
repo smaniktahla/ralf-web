@@ -47,6 +47,7 @@ function resetBriefs() {
 function showView(name) {
   $("chat").hidden = name !== "chat";
   $("briefs").hidden = name !== "briefs";
+  $("governor").hidden = true;  // the Governor view manages its own visibility
   if (name === "briefs") briefAction(loadBriefs);
 }
 
