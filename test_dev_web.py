@@ -7,6 +7,7 @@ browser backend -> worker hop runs over real loopback HTTP and SSE.
 
 from contextlib import redirect_stderr
 from io import BytesIO, StringIO
+from ipaddress import IPv4Address
 import json
 from pathlib import Path
 import subprocess
@@ -20,12 +21,29 @@ from cockpit_briefs import Briefs, DEDUP_WINDOW_SECONDS
 from dev_backend import read_sse
 from dev_chat import chat_app, run_worker
 from dev_web import (COOKIE, PasswordSessions, Relay, Store, ThreadingWSGIServer,
-                     encode_password, hermes_upstream, main, web_app)
+                     encode_password, hermes_upstream, main, public_origin, web_app)
 
 
 PASSWORD = "synthetic-password"
 CHAT_KEY = "synthetic-chat-key"
 MESSAGE_ID = "msg-00000001"
+
+
+class PublicOriginTests(unittest.TestCase):
+    """Author: Codex. Verify the explicit proxy origin configuration."""
+
+    def test_https_loopback_proxy_origin(self):
+        loopback = IPv4Address("127.0.0.1")
+        origin = "https://10.10.10.226:8664"
+        self.assertEqual(public_origin(origin, loopback, "http://127.0.0.1:19121"), origin)
+        self.assertEqual(public_origin("", loopback, "http://127.0.0.1:19121"),
+                         "http://127.0.0.1:19121")
+        for value in ("http://example.test", "https://user@example.test",
+                      "https://example.test/path", "https://example.test:99999"):
+            with self.assertRaises(ValueError):
+                public_origin(value, loopback, "")
+        with self.assertRaises(ValueError):
+            public_origin(origin, IPv4Address("10.10.10.226"), "")
 
 
 class QuietHandler(WSGIRequestHandler):
