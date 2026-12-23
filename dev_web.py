@@ -398,6 +398,26 @@ class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
     daemon_threads = True
 
 
+def public_origin(value, bind_address, default):
+    """Validate an explicitly configured HTTPS origin for a loopback proxy.
+
+    Author: Codex
+    """
+    if not value:
+        return default
+    from urllib.parse import urlsplit
+
+    parsed = urlsplit(value)
+    if (not bind_address.is_loopback or parsed.scheme != "https"
+            or not parsed.hostname or parsed.username is not None
+            or parsed.password is not None or parsed.path or parsed.query
+            or parsed.fragment or value != "https://" + parsed.netloc):
+        raise ValueError("Public origin must be an HTTPS origin for a loopback listener")
+    # Accessing port also rejects malformed or out-of-range ports.
+    _ = parsed.port
+    return value
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run the private development browser chat")
     parser.add_argument("--host", default=HOST, help="Loopback or a specific private IPv4 interface")
@@ -433,6 +453,10 @@ def main():
     scheme = "https" if tls else "http"
     authority = str(address) if args.port == (443 if tls else 80) else f"{address}:{args.port}"
     origin = f"{scheme}://{authority}"
+    try:
+        origin = public_origin(os.environ.get("RALF_WEB_PUBLIC_ORIGIN", ""), address, origin)
+    except ValueError as exc:
+        parser.error(str(exc))
     chat_key = os.environ.get("RALF_DEV_CHAT_KEY", "")
     if not chat_key or not chat_key.isascii() or not chat_key.strip():
         raise SystemExit("Set RALF_DEV_CHAT_KEY to the development chat worker key")
